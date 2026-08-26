@@ -1,0 +1,292 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../models/inspection_item.dart';
+import '../providers/project_provider.dart';
+import 'note_list_editor_screen.dart';
+
+/// 点検リスト画面: 1〜50番の各項目で「各所」と「是正指示事項」を編集する
+class ChecklistScreen extends StatefulWidget {
+  const ChecklistScreen({super.key});
+
+  @override
+  State<ChecklistScreen> createState() => _ChecklistScreenState();
+}
+
+class _ChecklistScreenState extends State<ChecklistScreen> {
+  bool _onlyFilled = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<ProjectProvider>();
+    final items = provider.current.items;
+    final filtered = _onlyFilled
+        ? items.where((e) => e.place.isNotEmpty || e.note.isNotEmpty).toList()
+        : items;
+
+    final filledCount = items.where((e) => e.place.isNotEmpty).length;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('点検リスト'),
+        actions: [
+          IconButton(
+            tooltip: _onlyFilled ? 'すべて表示' : '入力済みのみ表示',
+            icon: Icon(_onlyFilled ? Icons.filter_alt : Icons.filter_alt_outlined),
+            onPressed: () => setState(() => _onlyFilled = !_onlyFilled),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFE3F0FF),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                const Icon(Icons.info_outline, size: 18, color: Color(0xFF1565C0)),
+                const SizedBox(width: 6),
+                Text(
+                  '入力済み $filledCount / 50 件',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1565C0),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '各所をタップして選択',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: filtered.length,
+              itemBuilder: (context, index) {
+                final item = filtered[index];
+                return _ChecklistItemCard(item: item);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChecklistItemCard extends StatelessWidget {
+  final InspectionItem item;
+  const _ChecklistItemCard({required this.item});
+
+  Color _placeColor(String place) {
+    const colors = {
+      '外': Color(0xFF66BB6A),
+      'LDK': Color(0xFFFFA726),
+      'UB': Color(0xFF29B6F6),
+      '洗面': Color(0xFF26C6DA),
+      '洋1': Color(0xFFAB47BC),
+      '洋2': Color(0xFF7E57C2),
+      '洋3': Color(0xFF5C6BC0),
+      '寝室': Color(0xFFEC407A),
+      '小屋裏': Color(0xFF8D6E63),
+      '床下': Color(0xFF78909C),
+      'ユーティリティ': Color(0xFFFF7043),
+    };
+    return colors[place] ?? Colors.grey;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.read<ProjectProvider>();
+    final hasPlace = item.place.isNotEmpty;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: hasPlace
+                        ? _placeColor(item.place).withValues(alpha: 0.15)
+                        : Colors.grey.shade200,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    '${item.no}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: hasPlace ? _placeColor(item.place) : Colors.grey.shade600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _PlaceDropdown(item: item),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _NoteDropdown(item: item, provider: provider),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PlaceDropdown extends StatelessWidget {
+  final InspectionItem item;
+  const _PlaceDropdown({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.read<ProjectProvider>();
+    return DropdownButtonFormField<String>(
+      initialValue: item.place.isEmpty ? null : item.place,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: '各所',
+        isDense: true,
+        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      hint: const Text('各所を選択'),
+      items: kPlaceOptions
+          .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+          .toList(),
+      onChanged: (value) {
+        if (value == null) return;
+        // 各所が変わったら是正指示事項は一旦リセット(新しい候補に合わせる)
+        provider.updateItem(item.no, place: value, note: '');
+      },
+    );
+  }
+}
+
+class _NoteDropdown extends StatefulWidget {
+  final InspectionItem item;
+  final ProjectProvider provider;
+  const _NoteDropdown({required this.item, required this.provider});
+
+  @override
+  State<_NoteDropdown> createState() => _NoteDropdownState();
+}
+
+class _NoteDropdownState extends State<_NoteDropdown> {
+  late TextEditingController _freeTextController;
+
+  @override
+  void initState() {
+    super.initState();
+    _freeTextController = TextEditingController(text: widget.item.note);
+  }
+
+  @override
+  void didUpdateWidget(covariant _NoteDropdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.note != widget.item.note &&
+        _freeTextController.text != widget.item.note) {
+      _freeTextController.text = widget.item.note;
+    }
+  }
+
+  @override
+  void dispose() {
+    _freeTextController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final hasPlace = item.place.isNotEmpty;
+
+    if (!hasPlace) {
+      return Opacity(
+        opacity: 0.5,
+        child: TextField(
+          enabled: false,
+          decoration: InputDecoration(
+            labelText: '是正指示事項',
+            isDense: true,
+            hintText: '先に各所を選択してください',
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+        ),
+      );
+    }
+
+    final candidates = widget.provider.notesForPlace(item.place);
+    final isCustomValue = item.note.isNotEmpty && !candidates.contains(item.note);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: isCustomValue ? null : (item.note.isEmpty ? null : item.note),
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: '是正指示事項',
+                  isDense: true,
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+                hint: const Text('候補から選択'),
+                items: candidates
+                    .map((n) => DropdownMenuItem(
+                          value: n,
+                          child: Text(n, overflow: TextOverflow.ellipsis),
+                        ))
+                    .toList(),
+                onChanged: (value) {
+                  if (value == null) return;
+                  _freeTextController.text = value;
+                  widget.provider.updateItem(item.no, note: value);
+                },
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: '候補リストを編集',
+              icon: const Icon(Icons.edit_note, color: Color(0xFF1565C0)),
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => NoteListEditorScreen(place: item.place),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _freeTextController,
+          maxLines: 2,
+          decoration: const InputDecoration(
+            labelText: '内容を直接編集(自由記述可)',
+            isDense: true,
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+          onChanged: (v) {
+            widget.provider.updateItem(item.no, note: v);
+          },
+        ),
+      ],
+    );
+  }
+}

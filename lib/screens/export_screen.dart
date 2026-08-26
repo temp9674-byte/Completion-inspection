@@ -1,0 +1,155 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../providers/project_provider.dart';
+import '../services/export_service.dart';
+
+/// Excel書き出し・共有画面
+class ExportScreen extends StatefulWidget {
+  const ExportScreen({super.key});
+
+  @override
+  State<ExportScreen> createState() => _ExportScreenState();
+}
+
+class _ExportScreenState extends State<ExportScreen> {
+  bool _busy = false;
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() => _busy = true);
+    try {
+      await action();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('エラーが発生しました: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<ProjectProvider>();
+    final project = provider.current;
+    final pdfs = provider.currentPdfs;
+    final filledCount = project.items.where((e) => e.place.isNotEmpty).length;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('書き出し')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.description, color: Color(0xFF1565C0)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          project.cover.constructionName.isEmpty
+                              ? project.title
+                              : project.cover.constructionName,
+                          style: const TextStyle(
+                              fontSize: 17, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _InfoRow(label: '工事№', value: project.cover.constructionNo),
+                  _InfoRow(label: '営業所', value: project.cover.officeName),
+                  _InfoRow(label: '検査日', value: project.cover.inspectionDate),
+                  _InfoRow(label: '点検項目入力済み', value: '$filledCount / 50 件'),
+                  _InfoRow(label: '添付図面', value: '${pdfs.length} 件'),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton.icon(
+            onPressed: _busy
+                ? null
+                : () => _run(() async {
+                      await ExportService.shareXlsx(project);
+                    }),
+            icon: const Icon(Icons.table_chart),
+            label: const Text('Excel(.xlsx)として書き出す・共有'),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _busy || pdfs.isEmpty
+                ? null
+                : () => _run(() async {
+                      await ExportService.shareXlsxWithPdfs(project, pdfs);
+                    }),
+            icon: const Icon(Icons.folder_zip_outlined),
+            label: const Text('Excel + 図面PDFをまとめて共有'),
+          ),
+          if (_busy) ...[
+            const SizedBox(height: 20),
+            const Center(child: CircularProgressIndicator()),
+          ],
+          const SizedBox(height: 24),
+          Card(
+            color: const Color(0xFFEFF5FF),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline, color: Color(0xFF1565C0)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '出力されるExcelファイルは、元の点検票フォーマット(セル結合・ドロップダウン付き)'
+                      'をそのまま引き継いでいます。PCで開いても各所・是正指示事項のドロップダウンが利用できます。',
+                      style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  final String label;
+  final String value;
+  const _InfoRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 90,
+            child: Text(label,
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '未入力' : value,
+              style: TextStyle(
+                fontSize: 13,
+                color: value.isEmpty ? Colors.grey.shade400 : Colors.black87,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
