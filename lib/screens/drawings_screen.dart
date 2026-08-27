@@ -65,7 +65,7 @@ class DrawingsScreen extends StatelessWidget {
                             ],
                           ),
                         );
-                        if (ok == true) {
+                        if (ok == true && context.mounted) {
                           await context.read<ProjectProvider>().removePdf(pdf.id);
                         }
                       },

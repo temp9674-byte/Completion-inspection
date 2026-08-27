@@ -68,7 +68,7 @@ class ProjectsScreen extends StatelessWidget {
                             ],
                           ),
                         );
-                        if (ok == true) {
+                        if (ok == true && context.mounted) {
                           await context.read<ProjectProvider>().deleteProject(p.id);
                         }
                       },
