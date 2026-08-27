@@ -4,8 +4,10 @@ import 'package:uuid/uuid.dart';
 import '../models/inspection_project.dart';
 import '../models/inspection_item.dart';
 import '../models/drawing_pdf.dart';
+import '../models/pdf_marker.dart';
 import '../services/storage_service.dart';
 import '../services/pdf_service.dart';
+import '../services/excel_template_service.dart';
 
 /// 現在編集中の点検案件(InspectionProject)を管理するProvider
 class ProjectProvider extends ChangeNotifier {
@@ -99,6 +101,22 @@ class ProjectProvider extends ChangeNotifier {
     return _current.items.firstWhere((e) => e.no == no);
   }
 
+  /// これ以上項目を追加できるか(Excelテンプレートの上限件数まで)
+  bool get canAddItem => _current.items.length < ExcelTemplateService.maxItemCount;
+
+  /// 点検項目を末尾に1件追加する
+  Future<void> addItem() async {
+    if (!canAddItem) return;
+    _current.addItem();
+    await _touchAndSave();
+  }
+
+  /// 指定した項目を削除する(No.は自動的に詰め直される)
+  Future<void> removeItem(int no) async {
+    _current.removeItem(no);
+    await _touchAndSave();
+  }
+
   // ---- PDF管理 ----
   Future<void> pickAndAddPdfs() async {
     final pdfs = await PdfService.pickAndSavePdfs();
@@ -116,8 +134,67 @@ class ProjectProvider extends ChangeNotifier {
       await PdfService.deleteFile(pdf.filePath);
       await StorageService.drawingsBox.delete(id);
     }
+    // このPDFに紐づくマーカーも削除
+    final markerKeys = StorageService.markersBox.values
+        .where((m) => m.pdfId == id)
+        .map((m) => m.id)
+        .toList();
+    for (final key in markerKeys) {
+      await StorageService.markersBox.delete(key);
+    }
     _current.pdfIds.remove(id);
     await _touchAndSave();
+  }
+
+  // ---- 図面マーカー(指摘箇所番号ピン)管理 ----
+  List<PdfMarker> markersForPdf(String pdfId) {
+    final list = StorageService.markersBox.values
+        .where((m) => m.pdfId == pdfId)
+        .toList();
+    list.sort((a, b) => a.number.compareTo(b.number));
+    return list;
+  }
+
+  /// 指定PDF内で次に振るべき番号(既存マーカーの最大値+1、全ページ通し番号)
+  int nextMarkerNumber(String pdfId) {
+    final list = markersForPdf(pdfId);
+    if (list.isEmpty) return 1;
+    return list.map((m) => m.number).reduce((a, b) => a > b ? a : b) + 1;
+  }
+
+  Future<PdfMarker> addMarker({
+    required String pdfId,
+    required int pageNumber,
+    required double dx,
+    required double dy,
+    String note = '',
+  }) async {
+    final marker = PdfMarker(
+      id: _uuid.v4(),
+      pdfId: pdfId,
+      pageNumber: pageNumber,
+      dx: dx,
+      dy: dy,
+      number: nextMarkerNumber(pdfId),
+      note: note,
+      createdAt: DateTime.now(),
+    );
+    await StorageService.markersBox.put(marker.id, marker);
+    notifyListeners();
+    return marker;
+  }
+
+  Future<void> updateMarkerNote(String markerId, String note) async {
+    final marker = StorageService.markersBox.get(markerId);
+    if (marker == null) return;
+    marker.note = note;
+    await marker.save();
+    notifyListeners();
+  }
+
+  Future<void> removeMarker(String markerId) async {
+    await StorageService.markersBox.delete(markerId);
+    notifyListeners();
   }
 
   // ---- 各所ごとの是正指示事項カスタムリスト ----

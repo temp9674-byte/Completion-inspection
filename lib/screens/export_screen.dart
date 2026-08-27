@@ -66,7 +66,10 @@ class _ExportScreenState extends State<ExportScreen> {
                   _InfoRow(label: '工事№', value: project.cover.constructionNo),
                   _InfoRow(label: '営業所', value: project.cover.officeName),
                   _InfoRow(label: '検査日', value: project.cover.inspectionDate),
-                  _InfoRow(label: '点検項目入力済み', value: '$filledCount / 50 件'),
+                  _InfoRow(
+                    label: '点検項目入力済み',
+                    value: '$filledCount / ${project.items.length} 件',
+                  ),
                   _InfoRow(label: '添付図面', value: '${pdfs.length} 件'),
                 ],
               ),

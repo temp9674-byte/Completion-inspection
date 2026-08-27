@@ -2,12 +2,15 @@ import 'package:hive/hive.dart';
 import 'cover_info.dart';
 import 'inspection_item.dart';
 
+/// 点検項目の初期件数(元のExcelフォーマットに合わせたデフォルト行数)
+const int kDefaultItemCount = 50;
+
 /// 1つの点検案件(=Excel 1ファイル分)をまとめるコンテナ
 class InspectionProject extends HiveObject {
   String id;
   String title; // 案件名(一覧表示用。工事名と同期させる)
   CoverInfo cover;
-  List<InspectionItem> items; // 50件
+  List<InspectionItem> items; // 初期50件、必要に応じて追加可能(最大500件)
   List<String> pdfIds; // DrawingPdf.id のリスト
   DateTime createdAt;
   DateTime updatedAt;
@@ -28,11 +31,25 @@ class InspectionProject extends HiveObject {
       id: id,
       title: '新規点検リスト',
       cover: CoverInfo(),
-      items: List.generate(50, (i) => InspectionItem(no: i + 1)),
+      items: List.generate(kDefaultItemCount, (i) => InspectionItem(no: i + 1)),
       pdfIds: [],
       createdAt: now,
       updatedAt: now,
     );
+  }
+
+  /// 末尾に点検項目を1件追加する(No.は連番で自動採番)
+  void addItem() {
+    final nextNo = items.isEmpty ? 1 : items.last.no + 1;
+    items.add(InspectionItem(no: nextNo));
+  }
+
+  /// 指定したNo.の項目を削除し、以降のNo.を詰め直す
+  void removeItem(int no) {
+    items.removeWhere((e) => e.no == no);
+    for (var i = 0; i < items.length; i++) {
+      items[i].no = i + 1;
+    }
   }
 }
 

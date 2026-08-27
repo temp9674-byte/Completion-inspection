@@ -4,16 +4,19 @@ import '../models/inspection_item.dart';
 import '../models/drawing_pdf.dart';
 import '../models/place_notes.dart';
 import '../models/inspection_project.dart';
+import '../models/pdf_marker.dart';
 
 /// Hiveの初期化とBox管理を一元化するサービス
 class StorageService {
   static const String projectsBoxName = 'projects';
   static const String placeNotesBoxName = 'place_notes';
   static const String drawingsBoxName = 'drawings';
+  static const String markersBoxName = 'pdf_markers';
 
   static late Box<InspectionProject> projectsBox;
   static late Box<PlaceNotes> placeNotesBox;
   static late Box<DrawingPdf> drawingsBox;
+  static late Box<PdfMarker> markersBox;
 
   static Future<void> init() async {
     await Hive.initFlutter();
@@ -23,10 +26,12 @@ class StorageService {
     Hive.registerAdapter(DrawingPdfAdapter());
     Hive.registerAdapter(PlaceNotesAdapter());
     Hive.registerAdapter(InspectionProjectAdapter());
+    Hive.registerAdapter(PdfMarkerAdapter());
 
     projectsBox = await Hive.openBox<InspectionProject>(projectsBoxName);
     placeNotesBox = await Hive.openBox<PlaceNotes>(placeNotesBoxName);
     drawingsBox = await Hive.openBox<DrawingPdf>(drawingsBoxName);
+    markersBox = await Hive.openBox<PdfMarker>(markersBoxName);
 
     // 初回起動時: 各所ごとのデフォルト是正指示事項候補を投入
     if (placeNotesBox.isEmpty) {

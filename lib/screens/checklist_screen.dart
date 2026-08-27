@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/inspection_item.dart';
+import '../models/inspection_project.dart';
 import '../providers/project_provider.dart';
+import '../services/excel_template_service.dart';
 import 'note_list_editor_screen.dart';
 
-/// 点検リスト画面: 1〜50番の各項目で「各所」と「是正指示事項」を編集する
+/// 点検リスト画面: 各項目で「各所」と「是正指示事項」を編集する(項目は50件から自由に追加可能)
 class ChecklistScreen extends StatefulWidget {
   const ChecklistScreen({super.key});
 
@@ -24,6 +26,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
         : items;
 
     final filledCount = items.where((e) => e.place.isNotEmpty).length;
+    final canAdd = provider.canAddItem;
 
     return Scaffold(
       appBar: AppBar(
@@ -36,6 +39,17 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           ),
         ],
       ),
+      floatingActionButton: canAdd
+          ? FloatingActionButton.extended(
+              onPressed: () async {
+                await provider.addItem();
+                // 追加後、末尾までスクロールできるようにフィルターを解除
+                if (_onlyFilled) setState(() => _onlyFilled = false);
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('項目を追加'),
+            )
+          : null,
       body: Column(
         children: [
           Container(
@@ -47,7 +61,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
                 const Icon(Icons.info_outline, size: 18, color: Color(0xFF1565C0)),
                 const SizedBox(width: 6),
                 Text(
-                  '入力済み $filledCount / 50 件',
+                  '入力済み $filledCount / ${items.length} 件',
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     color: Color(0xFF1565C0),
@@ -63,9 +77,32 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           ),
           Expanded(
             child: ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: filtered.length,
+              padding: const EdgeInsets.fromLTRB(0, 8, 0, 90),
+              itemCount: filtered.length + 1,
               itemBuilder: (context, index) {
+                if (index == filtered.length) {
+                  // リスト末尾: 項目追加カード
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    child: canAdd
+                        ? OutlinedButton.icon(
+                            onPressed: () async {
+                              await provider.addItem();
+                            },
+                            icon: const Icon(Icons.add),
+                            label: Text('項目を追加(現在 ${items.length} 件)'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(double.infinity, 48),
+                            ),
+                          )
+                        : Center(
+                            child: Text(
+                              '項目数の上限(${ExcelTemplateService.maxItemCount}件)に達しました',
+                              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                            ),
+                          ),
+                  );
+                }
                 final item = filtered[index];
                 return _ChecklistItemCard(item: item);
               },
@@ -102,6 +139,8 @@ class _ChecklistItemCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.read<ProjectProvider>();
     final hasPlace = item.place.isNotEmpty;
+    // 元のExcelフォーマットの標準50件は削除不可。追加した項目のみ削除できる。
+    final isRemovable = item.no > kDefaultItemCount;
 
     return Card(
       child: Padding(
@@ -133,6 +172,33 @@ class _ChecklistItemCard extends StatelessWidget {
                 Expanded(
                   child: _PlaceDropdown(item: item),
                 ),
+                if (isRemovable)
+                  IconButton(
+                    tooltip: 'この項目を削除',
+                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                    onPressed: () async {
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: const Text('削除確認'),
+                          content: Text('項目No.${item.no}を削除しますか?\n(以降の項目の番号が詰められます)'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context, false),
+                              child: const Text('キャンセル'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => Navigator.pop(context, true),
+                              child: const Text('削除'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok == true && context.mounted) {
+                        await provider.removeItem(item.no);
+                      }
+                    },
+                  ),
               ],
             ),
             const SizedBox(height: 8),

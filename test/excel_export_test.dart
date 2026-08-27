@@ -47,4 +47,27 @@ void main() {
     // データ検証(ドロップダウン)定義が保持されていることを確認
     expect(sheetXml.contains('dataValidation'), true);
   });
+
+  test('50件を超えて追加した項目もExcelに正しく出力できる', () async {
+    final cover = CoverInfo(constructionName: '50件超えテスト');
+    // 標準50件 + 追加10件 = 60件
+    final items = List.generate(60, (i) => InspectionItem(no: i + 1));
+    items[59].place = '外';
+    items[59].note = '追加項目の動作確認テキスト';
+
+    final bytes = await ExcelTemplateService.buildXlsx(cover: cover, items: items);
+    expect(bytes.isNotEmpty, true);
+
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final sheetXml = utf8.decode(
+      archive.files.firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml').content as List<int>,
+    );
+
+    // No.60はrow61(=no+1)に書き込まれているはず
+    expect(sheetXml.contains('<c r="A61"'), true);
+    expect(sheetXml.contains('追加項目の動作確認テキスト'), true);
+
+    // テンプレート側の上限(500件)を超えないことを確認
+    expect(ExcelTemplateService.maxItemCount, greaterThanOrEqualTo(60));
+  });
 }

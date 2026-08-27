@@ -18,6 +18,10 @@ class ExcelTemplateService {
   static const String _sheetPath = 'xl/worksheets/sheet1.xml';
   static const String _ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
+  /// テンプレート側で用意している点検項目行の最大数(2〜501行目 = No.1〜500)。
+  /// ドロップダウン(データ検証)とC:D結合セルはこの範囲まで用意済み。
+  static const int maxItemCount = 500;
+
   /// テンプレートを読み込み、cover / items の内容を反映した xlsx バイト列を返す
   static Future<Uint8List> buildXlsx({
     required CoverInfo cover,
