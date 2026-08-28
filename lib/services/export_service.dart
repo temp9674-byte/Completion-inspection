@@ -1,38 +1,21 @@
-import 'dart:io';
 import 'dart:typed_data';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/inspection_project.dart';
 import '../models/drawing_pdf.dart';
 import 'excel_template_service.dart';
 
-/// Excel生成・保存・共有をまとめるサービス
+/// Excel生成・共有をまとめるサービス
+///
+/// Web・Androidの両方で確実に動作させるため、アプリ内のファイルシステムには
+/// 一切保存せず、生成したバイト列を XFile.fromData() で直接共有する。
+/// (path_provider は Web 版の実装が存在しないため、getApplicationDocumentsDirectory()
+/// を経由するファイル保存はWebプレビューで必ず失敗し、「書き出しエラー」の原因になっていた)
 class ExportService {
-  /// プロジェクトの内容をExcel(xlsx)に変換し、アプリ内に保存してパスを返す
-  static Future<String> exportToXlsxFile(InspectionProject project) async {
-    final bytes = await ExcelTemplateService.buildXlsx(
-      cover: project.cover,
-      items: project.items,
-    );
+  static const String _xlsxMimeType =
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-    final appDir = await getApplicationDocumentsDirectory();
-    final exportDir = Directory('${appDir.path}/exports');
-    if (!await exportDir.exists()) {
-      await exportDir.create(recursive: true);
-    }
-
-    final safeTitle = _sanitizeFileName(
-      project.cover.constructionName.isNotEmpty
-          ? project.cover.constructionName
-          : project.title,
-    );
-    final path = '${exportDir.path}/$safeTitle.xlsx';
-    final file = File(path);
-    await file.writeAsBytes(bytes);
-    return path;
-  }
-
+  /// プロジェクトの内容をExcel(xlsx)のバイト列に変換する
   static Future<Uint8List> exportToXlsxBytes(InspectionProject project) {
     return ExcelTemplateService.buildXlsx(
       cover: project.cover,
@@ -40,12 +23,28 @@ class ExportService {
     );
   }
 
+  static String _xlsxFileName(InspectionProject project) {
+    final safeTitle = _sanitizeFileName(
+      project.cover.constructionName.isNotEmpty
+          ? project.cover.constructionName
+          : project.title,
+    );
+    return '$safeTitle.xlsx';
+  }
+
   /// Excelファイルを共有(端末の共有シート経由でLINE/メール/保存等)
   static Future<void> shareXlsx(InspectionProject project) async {
-    final path = await exportToXlsxFile(project);
+    final bytes = await exportToXlsxBytes(project);
+    final fileName = _xlsxFileName(project);
+    final xFile = XFile.fromData(
+      bytes,
+      name: fileName,
+      mimeType: _xlsxMimeType,
+    );
     await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(path)],
+        files: [xFile],
+        fileNameOverrides: [fileName],
         text: '点検リスト: ${project.cover.constructionName}',
       ),
     );
@@ -56,17 +55,27 @@ class ExportService {
     InspectionProject project,
     List<DrawingPdf> pdfs,
   ) async {
-    final xlsxPath = await exportToXlsxFile(project);
-    final files = <XFile>[XFile(xlsxPath)];
+    final bytes = await exportToXlsxBytes(project);
+    final xlsxName = _xlsxFileName(project);
+    final files = <XFile>[
+      XFile.fromData(bytes, name: xlsxName, mimeType: _xlsxMimeType),
+    ];
+    final fileNames = <String>[xlsxName];
+
     for (final pdf in pdfs) {
-      final f = File(pdf.filePath);
-      if (await f.exists()) {
-        files.add(XFile(pdf.filePath));
-      }
+      if (pdf.bytes.isEmpty) continue;
+      files.add(XFile.fromData(
+        pdf.bytes,
+        name: pdf.fileName,
+        mimeType: 'application/pdf',
+      ));
+      fileNames.add(pdf.fileName);
     }
+
     await SharePlus.instance.share(
       ShareParams(
         files: files,
+        fileNameOverrides: fileNames,
         text: '点検リスト・図面一式: ${project.cover.constructionName}',
       ),
     );

@@ -18,7 +18,17 @@ class DrawingsScreen extends StatelessWidget {
       appBar: AppBar(title: const Text('図面PDF')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
-          await context.read<ProjectProvider>().pickAndAddPdfs();
+          final skipped = await context.read<ProjectProvider>().pickAndAddPdfs();
+          if (skipped.isNotEmpty && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  '容量が大きすぎるため取り込めませんでした(上限50MB): ${skipped.join('、')}',
+                ),
+                backgroundColor: Colors.redAccent,
+              ),
+            );
+          }
         },
         icon: const Icon(Icons.add),
         label: const Text('PDFを追加'),
@@ -51,6 +61,7 @@ class DrawingsScreen extends StatelessWidget {
                     title: Text(pdf.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
                       '追加日: ${pdf.addedAt.year}/${pdf.addedAt.month}/${pdf.addedAt.day}'
+                      '  ・${pdf.sizeLabel}'
                       '${markerCount > 0 ? '  ・指摘 $markerCount件' : ''}',
                       style: const TextStyle(fontSize: 12),
                     ),
@@ -112,7 +123,10 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
 
   Future<void> _openDocument() async {
     try {
-      final doc = await PdfDocument.openFile(widget.pdf.filePath);
+      if (widget.pdf.bytes.isEmpty) {
+        throw Exception('PDFデータが空です');
+      }
+      final doc = await PdfDocument.openData(widget.pdf.bytes);
       if (!mounted) return;
       setState(() {
         _document = doc;

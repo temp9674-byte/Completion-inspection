@@ -118,22 +118,22 @@ class ProjectProvider extends ChangeNotifier {
   }
 
   // ---- PDF管理 ----
-  Future<void> pickAndAddPdfs() async {
-    final pdfs = await PdfService.pickAndSavePdfs();
-    if (pdfs.isEmpty) return;
-    for (final pdf in pdfs) {
+  /// PDFを選択して追加する。サイズ上限を超えてスキップされたファイル名を返す。
+  Future<List<String>> pickAndAddPdfs() async {
+    final result = await PdfService.pickPdfs();
+    if (result.pdfs.isEmpty) return result.skippedTooLarge;
+    for (final pdf in result.pdfs) {
       await StorageService.drawingsBox.put(pdf.id, pdf);
       _current.pdfIds.add(pdf.id);
     }
     await _touchAndSave();
+    return result.skippedTooLarge;
   }
 
   Future<void> removePdf(String id) async {
-    final pdf = StorageService.drawingsBox.get(id);
-    if (pdf != null) {
-      await PdfService.deleteFile(pdf.filePath);
-      await StorageService.drawingsBox.delete(id);
-    }
+    // バイト列はHiveボックス内に保存されているため、ファイル削除操作は不要。
+    // ボックスからエントリを削除するだけでよい。
+    await StorageService.drawingsBox.delete(id);
     // このPDFに紐づくマーカーも削除
     final markerKeys = StorageService.markersBox.values
         .where((m) => m.pdfId == id)
