@@ -1,16 +1,24 @@
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:share_plus/share_plus.dart';
 
 import '../models/inspection_project.dart';
 import '../models/drawing_pdf.dart';
 import 'excel_template_service.dart';
+import 'web_download.dart';
 
 /// Excel生成・共有をまとめるサービス
 ///
 /// Web・Androidの両方で確実に動作させるため、アプリ内のファイルシステムには
-/// 一切保存せず、生成したバイト列を XFile.fromData() で直接共有する。
+/// 一切保存せず、生成したバイト列を直接扱う。
 /// (path_provider は Web 版の実装が存在しないため、getApplicationDocumentsDirectory()
 /// を経由するファイル保存はWebプレビューで必ず失敗し、「書き出しエラー」の原因になっていた)
+///
+/// Web環境では navigator.share() がサンドボックス(iframe)のPermissions Policyに
+/// よって使用を拒否されることがあり、その場合share_plusのフォールバック処理を
+/// 経由せずに例外がそのまま伝播してしまう。そのためWebでは常に
+/// Blobダウンロード(downloadBytes)を直接使い、Android等のネイティブ環境でのみ
+/// share_plusの共有シートを使う。
 class ExportService {
   static const String _xlsxMimeType =
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -32,10 +40,17 @@ class ExportService {
     return '$safeTitle.xlsx';
   }
 
-  /// Excelファイルを共有(端末の共有シート経由でLINE/メール/保存等)
+  /// Excelファイルを書き出す。
+  /// Webではブラウザのダウンロードとして保存し、Android等ではOSの共有シートを開く。
   static Future<void> shareXlsx(InspectionProject project) async {
     final bytes = await exportToXlsxBytes(project);
     final fileName = _xlsxFileName(project);
+
+    if (kIsWeb) {
+      downloadBytes(bytes, fileName, _xlsxMimeType);
+      return;
+    }
+
     final xFile = XFile.fromData(
       bytes,
       name: fileName,
@@ -50,13 +65,24 @@ class ExportService {
     );
   }
 
-  /// Excel + 添付PDF図面をまとめて共有
+  /// Excel + 添付PDF図面をまとめて書き出す。
+  /// Webでは各ファイルを順にダウンロードし、Android等ではOSの共有シートを開く。
   static Future<void> shareXlsxWithPdfs(
     InspectionProject project,
     List<DrawingPdf> pdfs,
   ) async {
     final bytes = await exportToXlsxBytes(project);
     final xlsxName = _xlsxFileName(project);
+
+    if (kIsWeb) {
+      downloadBytes(bytes, xlsxName, _xlsxMimeType);
+      for (final pdf in pdfs) {
+        if (pdf.bytes.isEmpty) continue;
+        downloadBytes(pdf.bytes, pdf.fileName, 'application/pdf');
+      }
+      return;
+    }
+
     final files = <XFile>[
       XFile.fromData(bytes, name: xlsxName, mimeType: _xlsxMimeType),
     ];
