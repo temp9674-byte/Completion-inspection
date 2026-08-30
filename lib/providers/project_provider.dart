@@ -130,6 +130,34 @@ class ProjectProvider extends ChangeNotifier {
     return result.skippedTooLarge;
   }
 
+  /// カメラで写真を1枚撮影し、図面として追加する。サイズ上限を超えてスキップされた
+  /// ファイル名を返す(通常は空)。撮影をキャンセルした場合は何も追加しない。
+  Future<List<String>> takePhotoAndAdd() async {
+    final result = await PdfService.takePhoto();
+    for (final pdf in result.pdfs) {
+      await StorageService.drawingsBox.put(pdf.id, pdf);
+      _current.pdfIds.add(pdf.id);
+    }
+    if (result.pdfs.isNotEmpty) {
+      await _touchAndSave();
+    }
+    return result.skippedTooLarge;
+  }
+
+  /// 写真ライブラリから複数の写真を選択して図面として追加する。
+  /// サイズ上限を超えてスキップされたファイル名を返す。
+  Future<List<String>> pickPhotosFromGalleryAndAdd() async {
+    final result = await PdfService.pickPhotosFromGallery();
+    for (final pdf in result.pdfs) {
+      await StorageService.drawingsBox.put(pdf.id, pdf);
+      _current.pdfIds.add(pdf.id);
+    }
+    if (result.pdfs.isNotEmpty) {
+      await _touchAndSave();
+    }
+    return result.skippedTooLarge;
+  }
+
   Future<void> removePdf(String id) async {
     // バイト列はHiveボックス内に保存されているため、ファイル削除操作は不要。
     // ボックスからエントリを削除するだけでよい。

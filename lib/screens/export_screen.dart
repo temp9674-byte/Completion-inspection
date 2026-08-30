@@ -70,7 +70,7 @@ class _ExportScreenState extends State<ExportScreen> {
                     label: '点検項目入力済み',
                     value: '$filledCount / ${project.items.length} 件',
                   ),
-                  _InfoRow(label: '添付図面', value: '${pdfs.length} 件'),
+                  _InfoRow(label: '添付図面・写真', value: '${pdfs.length} 件'),
                 ],
               ),
             ),
@@ -93,7 +93,7 @@ class _ExportScreenState extends State<ExportScreen> {
                       await ExportService.shareXlsxWithPdfs(project, pdfs);
                     }),
             icon: const Icon(Icons.folder_zip_outlined),
-            label: const Text('Excel + 図面PDFをまとめて共有'),
+            label: const Text('Excel + 図面・写真をまとめて共有'),
           ),
           if (_busy) ...[
             const SizedBox(height: 20),

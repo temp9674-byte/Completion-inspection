@@ -1,26 +1,34 @@
 import 'dart:typed_data';
 import 'package:hive/hive.dart';
 
-/// 添付図面PDF
+/// 添付図面(PDFまたは写真画像)
 ///
 /// Web/Androidの両方で確実に動作させるため、ファイルパスではなく
-/// PDFのバイト列(Uint8List)をそのままHiveデータベースに保存する。
+/// 本体のバイト列(Uint8List)をそのままHiveデータベースに保存する。
 /// (path_providerはWeb版の実装が存在しないため、ファイルシステム経由の
 /// 保存はWebプレビューで失敗する。バイト列直接保存であればどちらでも動作する)
+///
+/// PDFだけでなく、カメラ撮影・ギャラリー選択した写真も同じモデルで扱う。
+/// mimeType が 'image/' で始まる場合は写真として扱う(isImage参照)。
 class DrawingPdf extends HiveObject {
   String id;
   String fileName;
-  Uint8List bytes; // PDF本体のバイト列
+  Uint8List bytes; // PDF/画像本体のバイト列
   DateTime addedAt;
+  String mimeType; // 例: 'application/pdf', 'image/jpeg', 'image/png'
 
   DrawingPdf({
     required this.id,
     required this.fileName,
     required this.bytes,
     required this.addedAt,
+    this.mimeType = 'application/pdf',
   });
 
-  /// PDFのファイルサイズ(バイト数)
+  /// 写真(画像ファイル)として追加されたものかどうか
+  bool get isImage => mimeType.startsWith('image/');
+
+  /// PDF/画像のファイルサイズ(バイト数)
   int get sizeBytes => bytes.length;
 
   /// 表示用にファイルサイズをMB表記に変換
@@ -55,13 +63,15 @@ class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
       fileName: fields[1] as String,
       bytes: bytes,
       addedAt: fields[3] as DateTime,
+      // 旧データ(mimeTypeフィールドが存在しない)はすべてPDFとして扱う
+      mimeType: fields[4] as String? ?? 'application/pdf',
     );
   }
 
   @override
   void write(BinaryWriter writer, DrawingPdf obj) {
     writer
-      ..writeByte(4)
+      ..writeByte(5)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -69,6 +79,8 @@ class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
       ..writeByte(2)
       ..write(obj.bytes)
       ..writeByte(3)
-      ..write(obj.addedAt);
+      ..write(obj.addedAt)
+      ..writeByte(4)
+      ..write(obj.mimeType);
   }
 }

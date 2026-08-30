@@ -50,6 +50,9 @@ dependencies:
   file_picker: 11.0.3
   pdfx: 2.9.2
 
+  # 写真から図面を追加するための画像選択(カメラ撮影・ギャラリー選択)
+  image_picker: 1.2.2
+
   # Utilities
   uuid: 4.5.1
   intl: 0.20.2

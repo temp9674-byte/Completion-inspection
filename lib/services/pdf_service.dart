@@ -1,12 +1,13 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/drawing_pdf.dart';
 
-/// PDF図面の選択を扱うサービス
+/// PDF図面・写真の選択を扱うサービス
 ///
 /// Web・Androidの両方で確実に動作させるため、ファイルシステムへの保存は行わず、
-/// file_picker が返すバイト列(bytes)をそのまま DrawingPdf として保持する。
+/// file_picker/image_picker が返すバイト列(bytes)をそのまま DrawingPdf として保持する。
 /// (path_provider は Web 版の実装が存在しないため、getApplicationDocumentsDirectory()
 /// を経由するファイル保存はWebプレビューで必ず失敗する)
 class PdfService {
@@ -47,14 +48,65 @@ class PdfService {
         fileName: file.name,
         bytes: bytes,
         addedAt: DateTime.now(),
+        mimeType: 'application/pdf',
       ));
     }
 
     return PdfPickResult(pdfs: picked, skippedTooLarge: skipped);
   }
+
+  /// カメラで写真を1枚撮影し、DrawingPdf として返す(取り消し時はnull)。
+  static Future<PdfPickResult> takePhoto() async {
+    final picker = ImagePicker();
+    final XFile? photo = await picker.pickImage(
+      source: ImageSource.camera,
+      imageQuality: 90, // ファイルサイズを抑えつつ十分な精細さを保つ
+    );
+    return _toPickResult(photo == null ? [] : [photo]);
+  }
+
+  /// ギャラリー(端末の写真アルバム)から画像を複数選択し、DrawingPdf のリストとして返す。
+  static Future<PdfPickResult> pickPhotosFromGallery() async {
+    final picker = ImagePicker();
+    final List<XFile> photos = await picker.pickMultiImage(imageQuality: 90);
+    return _toPickResult(photos);
+  }
+
+  static Future<PdfPickResult> _toPickResult(List<XFile> files) async {
+    final List<DrawingPdf> picked = [];
+    final List<String> skipped = [];
+
+    for (final file in files) {
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) continue;
+
+      if (bytes.length > recommendedMaxFileSizeBytes) {
+        skipped.add(file.name);
+        continue;
+      }
+
+      picked.add(DrawingPdf(
+        id: _uuid.v4(),
+        fileName: file.name,
+        bytes: bytes,
+        addedAt: DateTime.now(),
+        mimeType: file.mimeType ?? _guessImageMimeType(file.name),
+      ));
+    }
+
+    return PdfPickResult(pdfs: picked, skippedTooLarge: skipped);
+  }
+
+  static String _guessImageMimeType(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.heic') || lower.endsWith('.heif')) return 'image/heic';
+    return 'image/jpeg';
+  }
 }
 
-/// PDF選択結果(取り込めたPDFと、サイズ上限超えでスキップしたファイル名)
+/// ファイル選択結果(取り込めたファイルと、サイズ上限超えでスキップしたファイル名)
 class PdfPickResult {
   final List<DrawingPdf> pdfs;
   final List<String> skippedTooLarge;

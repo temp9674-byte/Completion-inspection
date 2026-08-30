@@ -78,7 +78,7 @@ class ExportService {
       downloadBytes(bytes, xlsxName, _xlsxMimeType);
       for (final pdf in pdfs) {
         if (pdf.bytes.isEmpty) continue;
-        downloadBytes(pdf.bytes, pdf.fileName, 'application/pdf');
+        downloadBytes(pdf.bytes, pdf.fileName, pdf.mimeType);
       }
       return;
     }
@@ -93,7 +93,7 @@ class ExportService {
       files.add(XFile.fromData(
         pdf.bytes,
         name: pdf.fileName,
-        mimeType: 'application/pdf',
+        mimeType: pdf.mimeType,
       ));
       fileNames.add(pdf.fileName);
     }

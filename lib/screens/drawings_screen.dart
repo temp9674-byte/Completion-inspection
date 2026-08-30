@@ -1,56 +1,122 @@
-import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:pdfx/pdfx.dart';
 import '../providers/project_provider.dart';
 import '../models/drawing_pdf.dart';
 import '../models/pdf_marker.dart';
+import '../widgets/marker_annotated_image.dart';
 
-/// 番号マーカーの色選択候補パレット
-const List<int> _markerColorPalette = [
-  0xFFE53935, // 赤(デフォルト)
-  0xFF1565C0, // 青
-  0xFF2E7D32, // 緑
-  0xFFF57C00, // オレンジ
-  0xFF8E24AA, // 紫
-  0xFF00838F, // 青緑
-  0xFFAD1457, // ピンク
-  0xFF424242, // 黒(グレー)
-];
-
-/// 番号マーカーの大きさ選択候補(px)
-const List<double> _markerSizeOptions = [20.0, 24.0, 28.0, 34.0, 40.0, 48.0];
-
-
-/// 図面PDFの複数読み込み・一覧・プレビュー画面
+/// 図面PDF・写真の複数読み込み・一覧・プレビュー画面
 class DrawingsScreen extends StatelessWidget {
   const DrawingsScreen({super.key});
+
+  Future<void> _addPdf(BuildContext context) async {
+    final skipped = await context.read<ProjectProvider>().pickAndAddPdfs();
+    if (skipped.isNotEmpty && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('容量が大きすぎるため取り込めませんでした(上限50MB): ${skipped.join('、')}'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+  }
+
+  Future<void> _takePhoto(BuildContext context) async {
+    try {
+      final skipped = await context.read<ProjectProvider>().takePhotoAndAdd();
+      if (skipped.isNotEmpty && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('容量が大きすぎるため取り込めませんでした(上限50MB): ${skipped.join('、')}'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('カメラを起動できませんでした: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickPhotosFromGallery(BuildContext context) async {
+    try {
+      final skipped = await context.read<ProjectProvider>().pickPhotosFromGalleryAndAdd();
+      if (skipped.isNotEmpty && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('容量が大きすぎるため取り込めませんでした(上限50MB): ${skipped.join('、')}'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('写真を選択できませんでした: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    }
+  }
+
+  void _showAddSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf, color: Colors.redAccent),
+              title: const Text('PDFファイルを追加'),
+              subtitle: const Text('図面のPDFファイルを選択します(複数選択可)'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _addPdf(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera, color: Color(0xFF1565C0)),
+              title: const Text('カメラで撮影'),
+              subtitle: const Text('現場の写真を撮影して図面として追加します'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _takePhoto(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library, color: Color(0xFF1565C0)),
+              title: const Text('写真ライブラリから選択'),
+              subtitle: const Text('端末に保存済みの写真を選択します(複数選択可)'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _pickPhotosFromGallery(context);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProjectProvider>();
-    final pdfs = provider.currentPdfs;
+    final drawings = provider.currentPdfs;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('図面PDF')),
+      appBar: AppBar(title: const Text('図面・写真')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () async {
-          final skipped = await context.read<ProjectProvider>().pickAndAddPdfs();
-          if (skipped.isNotEmpty && context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  '容量が大きすぎるため取り込めませんでした(上限50MB): ${skipped.join('、')}',
-                ),
-                backgroundColor: Colors.redAccent,
-              ),
-            );
-          }
-        },
+        onPressed: () => _showAddSheet(context),
         icon: const Icon(Icons.add),
-        label: const Text('PDFを追加'),
+        label: const Text('追加'),
       ),
-      body: pdfs.isEmpty
+      body: drawings.isEmpty
           ? Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -58,27 +124,37 @@ class DrawingsScreen extends StatelessWidget {
                   Icon(Icons.picture_as_pdf_outlined,
                       size: 64, color: Colors.grey.shade400),
                   const SizedBox(height: 12),
-                  Text('図面PDFがまだありません',
+                  Text('図面PDF・写真がまだありません',
                       style: TextStyle(color: Colors.grey.shade600)),
                   const SizedBox(height: 6),
-                  Text('右下の「PDFを追加」から複数選択できます',
+                  Text('右下の「追加」からPDF・カメラ撮影・写真選択ができます',
                       style: TextStyle(color: Colors.grey.shade500, fontSize: 12)),
                 ],
               ),
             )
           : ListView.builder(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
-              itemCount: pdfs.length,
+              itemCount: drawings.length,
               itemBuilder: (context, index) {
-                final pdf = pdfs[index];
-                final markerCount = provider.markersForPdf(pdf.id).length;
+                final item = drawings[index];
+                final markerCount = provider.markersForPdf(item.id).length;
                 return Card(
                   child: ListTile(
-                    leading: const Icon(Icons.picture_as_pdf, color: Colors.redAccent, size: 32),
-                    title: Text(pdf.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    leading: item.isImage
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: Image.memory(
+                              item.bytes,
+                              width: 44,
+                              height: 44,
+                              fit: BoxFit.cover,
+                            ),
+                          )
+                        : const Icon(Icons.picture_as_pdf, color: Colors.redAccent, size: 32),
+                    title: Text(item.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
-                      '追加日: ${pdf.addedAt.year}/${pdf.addedAt.month}/${pdf.addedAt.day}'
-                      '  ・${pdf.sizeLabel}'
+                      '追加日: ${item.addedAt.year}/${item.addedAt.month}/${item.addedAt.day}'
+                      '  ・${item.sizeLabel}'
                       '${markerCount > 0 ? '  ・指摘 $markerCount件' : ''}',
                       style: const TextStyle(fontSize: 12),
                     ),
@@ -89,7 +165,7 @@ class DrawingsScreen extends StatelessWidget {
                           context: context,
                           builder: (context) => AlertDialog(
                             title: const Text('削除確認'),
-                            content: Text('「${pdf.fileName}」を削除しますか?\n(配置した指摘番号も削除されます)'),
+                            content: Text('「${item.fileName}」を削除しますか?\n(配置した指摘番号も削除されます)'),
                             actions: [
                               TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
                               ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('削除')),
@@ -97,13 +173,17 @@ class DrawingsScreen extends StatelessWidget {
                           ),
                         );
                         if (ok == true && context.mounted) {
-                          await context.read<ProjectProvider>().removePdf(pdf.id);
+                          await context.read<ProjectProvider>().removePdf(item.id);
                         }
                       },
                     ),
                     onTap: () {
                       Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => _PdfPreviewScreen(pdf: pdf)),
+                        MaterialPageRoute(
+                          builder: (_) => item.isImage
+                              ? _PhotoPreviewScreen(drawing: item)
+                              : _PdfPreviewScreen(pdf: item),
+                        ),
                       );
                     },
                   ),
@@ -131,13 +211,6 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
   bool _markerMode = true; // true: タップでマーカー追加 / false: 表示のみ(拡大縮小優先)
 
   final Map<int, PdfPageImage> _renderedPages = {};
-
-  // ---- マーカーのドラッグ移動用の状態 ----
-  // ドラッグ中は毎フレームHiveへ書き込まず、画面上のオフセットのみ更新して
-  // ドラッグ終了時にまとめて保存する(パフォーマンス対策)。
-  String? _draggingMarkerId;
-  bool _draggingIsAnchor = false; // true: アンカー(タップ位置)をドラッグ中 / false: 番号ラベルをドラッグ中
-  Offset _dragPixelDelta = Offset.zero;
 
   @override
   void initState() {
@@ -255,138 +328,22 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
   Future<void> _onTapMarker(PdfMarker marker) async {
     final provider = context.read<ProjectProvider>();
     final noteController = TextEditingController(text: marker.note);
-    int selectedColor = marker.colorValue;
-    double selectedSize = marker.size;
 
-    final action = await showDialog<String>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setStateDialog) => AlertDialog(
-          title: Row(
-            children: [
-              CircleAvatar(
-                radius: 14,
-                backgroundColor: Color(selectedColor),
-                child: Text('${marker.number}',
-                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(child: Text('指摘内容を編集')),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: noteController,
-                  autofocus: true,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: '指摘内容',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text('番号の色', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _markerColorPalette.map((c) {
-                    final isSelected = c == selectedColor;
-                    return GestureDetector(
-                      onTap: () => setStateDialog(() => selectedColor = c),
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: Color(c),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: isSelected ? Colors.black : Colors.white,
-                            width: isSelected ? 2.5 : 1,
-                          ),
-                        ),
-                        child: isSelected
-                            ? const Icon(Icons.check, color: Colors.white, size: 16)
-                            : null,
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 16),
-                const Text('番号の大きさ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _markerSizeOptions.map((s) {
-                    final isSelected = (s - selectedSize).abs() < 0.5;
-                    return GestureDetector(
-                      onTap: () => setStateDialog(() => selectedSize = s),
-                      child: Container(
-                        width: s,
-                        height: s,
-                        decoration: BoxDecoration(
-                          color: isSelected ? Color(selectedColor) : Colors.grey.shade300,
-                          shape: BoxShape.circle,
-                          border: isSelected
-                              ? Border.all(color: Colors.black, width: 2)
-                              : null,
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          '${s.toInt()}',
-                          style: TextStyle(
-                            color: isSelected ? Colors.white : Colors.black54,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 16),
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.pop(context, 'reset_label'),
-                  icon: const Icon(Icons.center_focus_strong, size: 18),
-                  label: const Text('番号の位置をタップ地点に戻す'),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '※ 番号ラベルはドラッグで移動できます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。',
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, 'delete'),
-              child: const Text('削除', style: TextStyle(color: Colors.redAccent)),
-            ),
-            TextButton(onPressed: () => Navigator.pop(context, 'cancel'), child: const Text('閉じる')),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context, 'save'),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      ),
+    final result = await showMarkerEditDialog(
+      context,
+      marker: marker,
+      noteController: noteController,
     );
 
-    if (!mounted) return;
-    if (action == 'save') {
+    if (!mounted || result == null) return;
+    if (result.action == 'save') {
       await provider.updateMarkerNote(marker.id, noteController.text.trim());
-      await provider.updateMarkerStyle(marker.id, colorValue: selectedColor, size: selectedSize);
-    } else if (action == 'reset_label') {
+      await provider.updateMarkerStyle(marker.id, colorValue: result.color, size: result.size);
+    } else if (result.action == 'reset_label') {
       await provider.updateMarkerNote(marker.id, noteController.text.trim());
-      await provider.updateMarkerStyle(marker.id, colorValue: selectedColor, size: selectedSize);
+      await provider.updateMarkerStyle(marker.id, colorValue: result.color, size: result.size);
       await provider.resetMarkerLabelOffset(marker.id);
-    } else if (action == 'delete') {
+    } else if (result.action == 'delete') {
       final ok = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -496,249 +453,204 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
     final imgH = (pageImage.height ?? 1).toDouble();
     final aspect = imgW / imgH;
 
-    return InteractiveViewer(
-      minScale: 1.0,
-      maxScale: 4.0,
-      // マーカー(アンカーやラベル)をドラッグしている間は、図面全体の
-      // パン操作と競合しないように一時的に無効化する。
-      panEnabled: _draggingMarkerId == null,
-      child: Center(
-        child: AspectRatio(
-          aspectRatio: aspect,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final size = constraints.biggest;
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapUp: _markerMode
-                    ? (details) {
-                        final dx = (details.localPosition.dx / size.width).clamp(0.0, 1.0);
-                        final dy = (details.localPosition.dy / size.height).clamp(0.0, 1.0);
-                        _onTapAddMarker(dx, dy);
-                      }
-                    : null,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Image.memory(
-                      pageImage.bytes,
-                      width: size.width,
-                      height: size.height,
-                      fit: BoxFit.fill,
-                    ),
-                    // アンカー〜ラベル間のリーダーライン(引き出し線)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomPaint(
-                          painter: _LeaderLinePainter(
-                            markers: markers,
-                            size: size,
-                            draggingMarkerId: _draggingMarkerId,
-                            draggingIsAnchor: _draggingIsAnchor,
-                            dragPixelDelta: _dragPixelDelta,
-                          ),
-                        ),
-                      ),
-                    ),
-                    for (final m in markers) ..._buildMarkerWidgets(m, size),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ),
+    return MarkerAnnotatedImage(
+      imageBytes: pageImage.bytes,
+      aspectRatio: aspect,
+      markers: markers,
+      markerMode: _markerMode,
+      onTapAddMarker: _onTapAddMarker,
+      onTapMarker: _onTapMarker,
+      onUpdateAnchor: (m, dx, dy) => provider.updateMarkerAnchorPosition(m.id, dx, dy),
+      onUpdateLabelOffset: (m, dx, dy) => provider.updateMarkerLabelOffset(m.id, dx, dy),
     );
   }
+}
 
-  /// 1つのマーカーに対する「アンカー(タップ位置)」と「番号ラベル」の
-  /// 2つのドラッグ可能ウィジェットを生成する。
-  List<Widget> _buildMarkerWidgets(PdfMarker m, Size size) {
-    Offset anchorPixel = Offset(m.dx * size.width, m.dy * size.height);
-    Offset labelPixel = Offset(
-      (m.dx + m.labelDx) * size.width,
-      (m.dy + m.labelDy) * size.height,
-    );
+/// 写真プレビュー画面。PDFと同様にタップして番号付きの指摘マーカーを配置できる。
+/// 写真は単一ページとして扱う(pageNumberは常に1)。
+class _PhotoPreviewScreen extends StatefulWidget {
+  final DrawingPdf drawing;
+  const _PhotoPreviewScreen({required this.drawing});
 
-    final isDraggingThis = _draggingMarkerId == m.id;
-    if (isDraggingThis) {
-      if (_draggingIsAnchor) {
-        // アンカーをドラッグ中は、ラベルも一緒に追従して移動する(相対オフセットを維持)
-        anchorPixel += _dragPixelDelta;
-        labelPixel += _dragPixelDelta;
-      } else {
-        labelPixel += _dragPixelDelta;
-      }
+  @override
+  State<_PhotoPreviewScreen> createState() => _PhotoPreviewScreenState();
+}
+
+class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
+  bool _markerMode = true;
+  double _aspectRatio = 1.0;
+  bool _sizeResolved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveImageSize();
+  }
+
+  Future<void> _resolveImageSize() async {
+    try {
+      final codec = await ui.instantiateImageCodec(widget.drawing.bytes);
+      final frame = await codec.getNextFrame();
+      final width = frame.image.width;
+      final height = frame.image.height;
+      frame.image.dispose();
+      if (!mounted) return;
+      setState(() {
+        _aspectRatio = width / height;
+        _sizeResolved = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sizeResolved = true); // フォールバック(正方形扱い)
     }
-
-    const anchorDiameter = 16.0;
-
-    return [
-      // アンカー(最初にタップした位置)。白い小さな丸でラベルと区別する。
-      Positioned(
-        left: anchorPixel.dx - anchorDiameter / 2,
-        top: anchorPixel.dy - anchorDiameter / 2,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => _onTapMarker(m),
-          onPanStart: (_) {
-            setState(() {
-              _draggingMarkerId = m.id;
-              _draggingIsAnchor = true;
-              _dragPixelDelta = Offset.zero;
-            });
-          },
-          onPanUpdate: (details) {
-            setState(() => _dragPixelDelta += details.delta);
-          },
-          onPanEnd: (_) => _finishDrag(m, size),
-          child: Container(
-            width: anchorDiameter,
-            height: anchorDiameter,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              border: Border.all(color: Color(m.colorValue), width: 2.5),
-              boxShadow: const [
-                BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
-              ],
-            ),
-          ),
-        ),
-      ),
-      // 番号ラベル(自由に移動可能)
-      Positioned(
-        left: labelPixel.dx - m.size / 2,
-        top: labelPixel.dy - m.size / 2,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => _onTapMarker(m),
-          onPanStart: (_) {
-            setState(() {
-              _draggingMarkerId = m.id;
-              _draggingIsAnchor = false;
-              _dragPixelDelta = Offset.zero;
-            });
-          },
-          onPanUpdate: (details) {
-            setState(() => _dragPixelDelta += details.delta);
-          },
-          onPanEnd: (_) => _finishDrag(m, size),
-          child: _MarkerPin(marker: m),
-        ),
-      ),
-    ];
   }
 
-  /// ドラッグ終了時に、画面上のピクセル移動量を相対座標(0.0〜1.0)に変換して
-  /// Hiveへ保存する。
-  Future<void> _finishDrag(PdfMarker m, Size size) async {
+  Future<void> _onTapAddMarker(double dx, double dy) async {
     final provider = context.read<ProjectProvider>();
-    final delta = _dragPixelDelta;
-    final isAnchor = _draggingIsAnchor;
-    setState(() {
-      _draggingMarkerId = null;
-      _dragPixelDelta = Offset.zero;
-    });
-    if (delta == Offset.zero) return;
-    final relDx = delta.dx / size.width;
-    final relDy = delta.dy / size.height;
-    if (isAnchor) {
-      await provider.updateMarkerAnchorPosition(m.id, m.dx + relDx, m.dy + relDy);
-    } else {
-      await provider.updateMarkerLabelOffset(m.id, m.labelDx + relDx, m.labelDy + relDy);
-    }
-  }
-}
+    final nextNumber = provider.nextMarkerNumber(widget.drawing.id);
+    final noteController = TextEditingController();
 
-/// アンカー(タップ位置)と番号ラベルの位置がずれている場合に、
-/// その間を結ぶ引き出し線(リーダーライン)を描画する。
-class _LeaderLinePainter extends CustomPainter {
-  final List<PdfMarker> markers;
-  final Size size;
-  final String? draggingMarkerId;
-  final bool draggingIsAnchor;
-  final Offset dragPixelDelta;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 14,
+              backgroundColor: const Color(0xFF1565C0),
+              child: Text('$nextNumber',
+                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 10),
+            const Text('番号を配置'),
+          ],
+        ),
+        content: TextField(
+          controller: noteController,
+          autofocus: true,
+          maxLines: 2,
+          decoration: const InputDecoration(
+            labelText: '指摘内容(任意)',
+            hintText: '例: クロス破れ、傷あり など',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('配置する')),
+        ],
+      ),
+    );
 
-  _LeaderLinePainter({
-    required this.markers,
-    required this.size,
-    required this.draggingMarkerId,
-    required this.draggingIsAnchor,
-    required this.dragPixelDelta,
-  });
-
-  @override
-  void paint(Canvas canvas, Size canvasSize) {
-    for (final m in markers) {
-      Offset anchorPixel = Offset(m.dx * size.width, m.dy * size.height);
-      Offset labelPixel = Offset(
-        (m.dx + m.labelDx) * size.width,
-        (m.dy + m.labelDy) * size.height,
+    if (confirmed == true && mounted) {
+      await provider.addMarker(
+        pdfId: widget.drawing.id,
+        pageNumber: 1,
+        dx: dx,
+        dy: dy,
+        note: noteController.text.trim(),
       );
-
-      final isDraggingThis = draggingMarkerId == m.id;
-      if (isDraggingThis) {
-        if (draggingIsAnchor) {
-          anchorPixel += dragPixelDelta;
-          labelPixel += dragPixelDelta;
-        } else {
-          labelPixel += dragPixelDelta;
-        }
-      }
-
-      final distance = (anchorPixel - labelPixel).distance;
-      if (distance < 1.0) continue; // 同位置ならラインは不要
-
-      final paint = Paint()
-        ..color = Color(m.colorValue).withValues(alpha: 0.85)
-        ..strokeWidth = 2.0
-        ..style = PaintingStyle.stroke;
-      canvas.drawLine(anchorPixel, labelPixel, paint);
-
-      // アンカー側の先端に小さな点を強調表示
-      canvas.drawCircle(anchorPixel, 2.5, Paint()..color = Color(m.colorValue));
     }
   }
 
-  @override
-  bool shouldRepaint(covariant _LeaderLinePainter oldDelegate) {
-    return oldDelegate.markers != markers ||
-        oldDelegate.size != size ||
-        oldDelegate.draggingMarkerId != draggingMarkerId ||
-        oldDelegate.draggingIsAnchor != draggingIsAnchor ||
-        oldDelegate.dragPixelDelta != dragPixelDelta;
-  }
-}
+  Future<void> _onTapMarker(PdfMarker marker) async {
+    final provider = context.read<ProjectProvider>();
+    final noteController = TextEditingController(text: marker.note);
 
-/// 図面上に表示する番号付きピン(ドラッグで移動可能・色/大きさ変更可能)
-class _MarkerPin extends StatelessWidget {
-  final PdfMarker marker;
-  const _MarkerPin({required this.marker});
+    final result = await showMarkerEditDialog(
+      context,
+      marker: marker,
+      noteController: noteController,
+    );
+
+    if (!mounted || result == null) return;
+    if (result.action == 'save') {
+      await provider.updateMarkerNote(marker.id, noteController.text.trim());
+      await provider.updateMarkerStyle(marker.id, colorValue: result.color, size: result.size);
+    } else if (result.action == 'reset_label') {
+      await provider.updateMarkerNote(marker.id, noteController.text.trim());
+      await provider.updateMarkerStyle(marker.id, colorValue: result.color, size: result.size);
+      await provider.resetMarkerLabelOffset(marker.id);
+    } else if (result.action == 'delete') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('削除確認'),
+          content: Text('番号${marker.number}を削除しますか?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
+            ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('削除')),
+          ],
+        ),
+      );
+      if (ok == true && mounted) {
+        await provider.removeMarker(marker.id);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final fontSize = math.max(10.0, marker.size * 0.46);
-    return Container(
-      width: marker.size,
-      height: marker.size,
-      decoration: BoxDecoration(
-        color: Color(marker.colorValue),
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2),
-        boxShadow: const [
-          BoxShadow(color: Colors.black38, blurRadius: 3, offset: Offset(0, 1)),
+    final provider = context.watch<ProjectProvider>();
+    final markers = provider
+        .markersForPdf(widget.drawing.id)
+        .where((m) => m.pageNumber == 1)
+        .toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.drawing.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          IconButton(
+            tooltip: _markerMode ? '番号配置モード:ON' : '番号配置モード:OFF(表示のみ)',
+            icon: Icon(_markerMode ? Icons.push_pin : Icons.push_pin_outlined),
+            onPressed: () => setState(() => _markerMode = !_markerMode),
+          ),
         ],
       ),
-      alignment: Alignment.center,
-      child: Text(
-        '${marker.number}',
-        style: TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.bold,
-          fontSize: fontSize,
-        ),
-      ),
+      body: !_sizeResolved
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                Container(
+                  width: double.infinity,
+                  color: const Color(0xFFE3F0FF),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _markerMode ? Icons.touch_app : Icons.pan_tool_alt_outlined,
+                        size: 16,
+                        color: const Color(0xFF1565C0),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          _markerMode
+                              ? '写真をタップすると番号を配置できます(番号や位置はドラッグで移動できます)'
+                              : 'ピンのアイコンをタップすると配置モードに戻ります(今はピンチで拡大縮小のみ)',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF1565C0)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: MarkerAnnotatedImage(
+                    imageBytes: widget.drawing.bytes,
+                    aspectRatio: _aspectRatio,
+                    markers: markers,
+                    markerMode: _markerMode,
+                    onTapAddMarker: _onTapAddMarker,
+                    onTapMarker: _onTapMarker,
+                    onUpdateAnchor: (m, dx, dy) =>
+                        provider.updateMarkerAnchorPosition(m.id, dx, dy),
+                    onUpdateLabelOffset: (m, dx, dy) =>
+                        provider.updateMarkerLabelOffset(m.id, dx, dy),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
