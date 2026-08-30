@@ -192,6 +192,42 @@ class ProjectProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 番号ラベルの色・大きさを変更する
+  Future<void> updateMarkerStyle(String markerId, {int? colorValue, double? size}) async {
+    final marker = StorageService.markersBox.get(markerId);
+    if (marker == null) return;
+    if (colorValue != null) marker.colorValue = colorValue;
+    if (size != null) marker.size = size;
+    await marker.save();
+    notifyListeners();
+  }
+
+  /// タップした位置(アンカー)自体を微調整する。相対座標(0.0〜1.0)で指定。
+  Future<void> updateMarkerAnchorPosition(String markerId, double dx, double dy) async {
+    final marker = StorageService.markersBox.get(markerId);
+    if (marker == null) return;
+    marker.dx = dx.clamp(0.0, 1.0);
+    marker.dy = dy.clamp(0.0, 1.0);
+    await marker.save();
+    notifyListeners();
+  }
+
+  /// 番号ラベルの表示位置をアンカーからの相対オフセットで移動する。
+  /// アンカー(タップした位置)自体は変更しない。
+  Future<void> updateMarkerLabelOffset(String markerId, double labelDx, double labelDy) async {
+    final marker = StorageService.markersBox.get(markerId);
+    if (marker == null) return;
+    marker.labelDx = labelDx;
+    marker.labelDy = labelDy;
+    await marker.save();
+    notifyListeners();
+  }
+
+  /// 番号ラベルの位置をアンカーに戻す(オフセットをリセット)
+  Future<void> resetMarkerLabelOffset(String markerId) async {
+    await updateMarkerLabelOffset(markerId, 0.0, 0.0);
+  }
+
   Future<void> removeMarker(String markerId) async {
     await StorageService.markersBox.delete(markerId);
     notifyListeners();
