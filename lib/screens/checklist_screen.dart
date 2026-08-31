@@ -5,6 +5,7 @@ import '../models/inspection_project.dart';
 import '../providers/project_provider.dart';
 import '../services/excel_template_service.dart';
 import 'note_list_editor_screen.dart';
+import 'place_list_editor_screen.dart';
 
 /// 点検リスト画面: 各項目で「各所」と「是正指示事項」を編集する(項目は50件から自由に追加可能)
 class ChecklistScreen extends StatefulWidget {
@@ -32,6 +33,17 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
       appBar: AppBar(
         title: const Text('点検リスト'),
         actions: [
+          IconButton(
+            tooltip: '「各所」を編集',
+            icon: const Icon(Icons.edit_location_alt_outlined),
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const PlaceListEditorScreen(),
+                ),
+              );
+            },
+          ),
           IconButton(
             tooltip: _onlyFilled ? 'すべて表示' : '入力済みのみ表示',
             icon: Icon(_onlyFilled ? Icons.filter_alt : Icons.filter_alt_outlined),
@@ -216,7 +228,14 @@ class _PlaceDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.read<ProjectProvider>();
+    final provider = context.watch<ProjectProvider>();
+    final options = provider.placeOptions;
+    // 既存データに保存されている値が現在の選択肢一覧に無い場合(削除済み等)も
+    // 表示上は選べるように選択肢へ追加しておく
+    final dropdownOptions = [
+      ...options,
+      if (item.place.isNotEmpty && !options.contains(item.place)) item.place,
+    ];
     return DropdownButtonFormField<String>(
       initialValue: item.place.isEmpty ? null : item.place,
       isExpanded: true,
@@ -226,7 +245,7 @@ class _PlaceDropdown extends StatelessWidget {
         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       ),
       hint: const Text('各所を選択'),
-      items: kPlaceOptions
+      items: dropdownOptions
           .map((p) => DropdownMenuItem(value: p, child: Text(p)))
           .toList(),
       onChanged: (value) {

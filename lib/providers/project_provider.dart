@@ -270,4 +270,12 @@ class ProjectProvider extends ChangeNotifier {
     await StorageService.saveNotesForPlace(place, notes);
     notifyListeners();
   }
+
+  // ---- 「各所」選択肢リスト管理(追加・削除・並び替え) ----
+  List<String> get placeOptions => StorageService.getPlaceOptions();
+
+  Future<void> savePlaceOptions(List<String> options) async {
+    await StorageService.savePlaceOptions(options);
+    notifyListeners();
+  }
 }
