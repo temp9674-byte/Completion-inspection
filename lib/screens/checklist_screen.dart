@@ -268,11 +268,13 @@ class _NoteDropdown extends StatefulWidget {
 
 class _NoteDropdownState extends State<_NoteDropdown> {
   late TextEditingController _freeTextController;
+  final FocusNode _freeTextFocusNode = FocusNode();
 
   @override
   void initState() {
     super.initState();
     _freeTextController = TextEditingController(text: widget.item.note);
+    _freeTextFocusNode.addListener(_onFocusChange);
   }
 
   @override
@@ -286,8 +288,25 @@ class _NoteDropdownState extends State<_NoteDropdown> {
 
   @override
   void dispose() {
+    _freeTextFocusNode.removeListener(_onFocusChange);
+    _freeTextFocusNode.dispose();
     _freeTextController.dispose();
     super.dispose();
+  }
+
+  /// 自由記述欄の入力が終わった(フォーカスが外れた)タイミングで、
+  /// その文章を「各所」の候補リストに自動保存する。
+  /// 既に同じ文言が候補に存在する場合や空文字の場合は何もしない。
+  void _onFocusChange() {
+    if (_freeTextFocusNode.hasFocus) return; // フォーカスが当たった時は無視
+    final place = widget.item.place;
+    if (place.isEmpty) return;
+    final text = _freeTextController.text.trim();
+    if (text.isEmpty) return;
+    final candidates = widget.provider.notesForPlace(place);
+    if (candidates.contains(text)) return;
+    final updated = [...candidates, text];
+    widget.provider.saveNotesForPlace(place, updated);
   }
 
   @override
@@ -361,9 +380,10 @@ class _NoteDropdownState extends State<_NoteDropdown> {
         const SizedBox(height: 6),
         TextField(
           controller: _freeTextController,
+          focusNode: _freeTextFocusNode,
           maxLines: 2,
           decoration: const InputDecoration(
-            labelText: '内容を直接編集(自由記述可)',
+            labelText: '内容を直接編集(自由記述可・入力を終えると候補に自動保存されます)',
             isDense: true,
             contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           ),
