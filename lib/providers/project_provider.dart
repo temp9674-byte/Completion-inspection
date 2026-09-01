@@ -58,6 +58,19 @@ class ProjectProvider extends ChangeNotifier {
     return project;
   }
 
+  /// 指定した案件を複製する。表紙情報・添付図面・写真・マーカーはそのまま
+  /// 引き継ぎ、点検リストの「各所」「是正指示事項」の入力内容だけをクリア
+  /// した新しい案件を作成して、それを現在の案件に切り替える。
+  Future<InspectionProject> duplicateProject(String sourceId) async {
+    final source = StorageService.projectsBox.get(sourceId);
+    if (source == null) return _current;
+    final newProject = source.duplicateClearingItems(_uuid.v4());
+    await StorageService.projectsBox.put(newProject.id, newProject);
+    _current = newProject;
+    notifyListeners();
+    return newProject;
+  }
+
   Future<void> deleteProject(String id) async {
     await StorageService.projectsBox.delete(id);
     final list = StorageService.projectsBox.values.toList();

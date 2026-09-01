@@ -51,6 +51,36 @@ class InspectionProject extends HiveObject {
       items[i].no = i + 1;
     }
   }
+
+  /// この案件を複製する。表紙情報・添付図面・写真はそのまま引き継ぎ、
+  /// 点検リストの「各所」「是正指示事項」の入力内容だけをクリアした
+  /// 新しい案件を作成する(項目数・番号はそのまま維持)。
+  InspectionProject duplicateClearingItems(String newId) {
+    final now = DateTime.now();
+    return InspectionProject(
+      id: newId,
+      title: '$title(コピー)',
+      cover: CoverInfo(
+        department: cover.department,
+        officeName: cover.officeName,
+        electricMeterNo: cover.electricMeterNo,
+        waterMeterNo: cover.waterMeterNo,
+        constructionNo: cover.constructionNo,
+        constructionName: cover.constructionName,
+        inspectionDate: cover.inspectionDate,
+        inspectionTime: cover.inspectionTime,
+        constructionManager: cover.constructionManager,
+        inspector: cover.inspector,
+        qualityDept: cover.qualityDept,
+      ),
+      items: items
+          .map((e) => InspectionItem(no: e.no, place: '', note: ''))
+          .toList(),
+      pdfIds: List<String>.from(pdfIds),
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
 }
 
 class InspectionProjectAdapter extends TypeAdapter<InspectionProject> {
