@@ -17,6 +17,70 @@ class ChecklistScreen extends StatefulWidget {
 
 class _ChecklistScreenState extends State<ChecklistScreen> {
   bool _onlyFilled = false;
+  final ScrollController _scrollController = ScrollController();
+  final Map<int, GlobalKey> _itemKeys = {};
+
+  GlobalKey _keyForNo(int no) => _itemKeys.putIfAbsent(no, () => GlobalKey());
+
+  @override
+  void initState() {
+    super.initState();
+    // 画面を開いた時、自動的に最後に入力した行までスクロールする
+    WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToLastEntry());
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// 最後に入力した行(「各所」または「是正指示事項」が入っている一番下の行)
+  /// までスクロールする。何も入力されていない場合は一番下の行へ移動する。
+  void _jumpToLastEntry() async {
+    final provider = context.read<ProjectProvider>();
+    final items = provider.current.items;
+    final list = _onlyFilled
+        ? items.where((e) => e.place.isNotEmpty || e.note.isNotEmpty).toList()
+        : items;
+    if (list.isEmpty || !_scrollController.hasClients) return;
+
+    InspectionItem? target;
+    for (final item in list.reversed) {
+      if (item.place.isNotEmpty || item.note.isNotEmpty) {
+        target = item;
+        break;
+      }
+    }
+    target ??= list.last;
+    final targetIndex = list.indexOf(target);
+
+    // まず全体の行数に対する割合でおおまかな位置までジャンプする
+    // (カードの高さはほぼ一定のため、割合ベースの移動で十分近い位置に到達できる)
+    final maxExtent = _scrollController.position.maxScrollExtent;
+    if (maxExtent > 0 && list.length > 1) {
+      final ratio = targetIndex / (list.length - 1);
+      await _scrollController.animateTo(
+        maxExtent * ratio,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+      );
+    }
+    if (!mounted) return;
+
+    // 対象行がビューポート付近まで来ていれば(ListViewのcacheExtent内で
+    // 既に構築されていれば)、画面内に正確に収まるよう微調整する。
+    // まだ構築されていない場合は、上記の割合ベース移動で十分近い位置に
+    // 到達しているとみなし、そのままにする(余計なタイマーは使わない)。
+    final ctx = _keyForNo(target.no).currentContext;
+    if (ctx != null && ctx.mounted) {
+      await Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 250),
+        alignment: 0.1,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +97,11 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
       appBar: AppBar(
         title: const Text('点検リスト'),
         actions: [
+          IconButton(
+            tooltip: '入力中の最後の行へ移動',
+            icon: const Icon(Icons.vertical_align_bottom),
+            onPressed: _jumpToLastEntry,
+          ),
           IconButton(
             tooltip: '「各所」を編集',
             icon: const Icon(Icons.edit_location_alt_outlined),
@@ -89,6 +158,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           ),
           Expanded(
             child: ListView.builder(
+              controller: _scrollController,
               padding: const EdgeInsets.fromLTRB(0, 8, 0, 90),
               itemCount: filtered.length + 1,
               itemBuilder: (context, index) {
@@ -116,7 +186,10 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
                   );
                 }
                 final item = filtered[index];
-                return _ChecklistItemCard(item: item);
+                return _ChecklistItemCard(
+                  key: _keyForNo(item.no),
+                  item: item,
+                );
               },
             ),
           ),
@@ -128,7 +201,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
 
 class _ChecklistItemCard extends StatelessWidget {
   final InspectionItem item;
-  const _ChecklistItemCard({required this.item});
+  const _ChecklistItemCard({super.key, required this.item});
 
   Color _placeColor(String place) {
     const colors = {

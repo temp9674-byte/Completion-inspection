@@ -29,6 +29,8 @@ void main() {
 
   testWidgets('App launches without crashing', (WidgetTester tester) async {
     await tester.pumpWidget(const SiteInspectorApp());
-    await tester.pump();
+    // 点検リスト画面の自動スクロール(Future.delayedやアニメーション)が
+    // 完了するまで待つ。pump()だけではタイマーが残り、テストが失敗する。
+    await tester.pumpAndSettle();
   });
 }
