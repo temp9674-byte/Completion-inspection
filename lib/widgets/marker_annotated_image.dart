@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/pdf_marker.dart';
 
-/// 番号マーカーの色選択候補パレット
+/// マーカーの色選択候補パレット
 const List<int> markerColorPalette = [
   0xFFE53935, // 赤(デフォルト)
   0xFF1565C0, // 青
@@ -16,15 +16,24 @@ const List<int> markerColorPalette = [
   0xFF424242, // 黒(グレー)
 ];
 
-/// 番号マーカーの大きさ選択候補(px)
-const List<double> markerSizeOptions = [20.0, 24.0, 28.0, 34.0, 40.0, 48.0];
+/// マーカーの大きさ選択候補(px)。小さいサイズのオプションも含める。
+const List<double> markerSizeOptions = [
+  12.0,
+  16.0,
+  20.0,
+  24.0,
+  28.0,
+  34.0,
+  40.0,
+  48.0,
+];
 
-/// PDF図面ページ・写真の画像に対して、番号マーカー(指摘箇所ピン)を
+/// PDF図面ページ・写真の画像に対して、マーカー(指摘箇所ピン・線・チェック等)を
 /// 重ねて表示・配置・ドラッグ移動できる共通ウィジェット。
 ///
 /// - タップで新規マーカー配置(markerMode時)
 /// - 既存マーカーをタップで編集ダイアログを開く
-/// - アンカー(最初にタップした位置)・番号ラベルはそれぞれ独立してドラッグ移動可能
+/// - アンカー(最初にタップした位置)・ラベルはそれぞれ独立してドラッグ移動可能
 /// - アンカーとラベルの位置がずれている場合はリーダーライン(引き出し線)を描画
 class MarkerAnnotatedImage extends StatefulWidget {
   final Uint8List imageBytes;
@@ -57,7 +66,7 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
   // ドラッグ中は毎フレーム保存処理を呼ばず、画面上のオフセットのみ更新して
   // ドラッグ終了時にまとめて保存する(パフォーマンス対策)。
   String? _draggingMarkerId;
-  bool _draggingIsAnchor = false; // true: アンカー(タップ位置)をドラッグ中 / false: 番号ラベルをドラッグ中
+  bool _draggingIsAnchor = false; // true: アンカー(タップ位置)をドラッグ中 / false: ラベルをドラッグ中
   Offset _dragPixelDelta = Offset.zero;
 
   @override
@@ -117,7 +126,7 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
     );
   }
 
-  /// 1つのマーカーに対する「アンカー(タップ位置)」と「番号ラベル」の
+  /// 1つのマーカーに対する「アンカー(タップ位置)」と「ラベル(表示要素)」の
   /// 2つのドラッグ可能ウィジェットを生成する。
   List<Widget> _buildMarkerWidgets(PdfMarker m, Size size) {
     Offset anchorPixel = Offset(m.dx * size.width, m.dy * size.height);
@@ -172,7 +181,7 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
           ),
         ),
       ),
-      // 番号ラベル(自由に移動可能)
+      // ラベル(マーカー本体。自由に移動可能)
       Positioned(
         left: labelPixel.dx - m.size / 2,
         top: labelPixel.dy - m.size / 2,
@@ -216,7 +225,7 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
   }
 }
 
-/// アンカー(タップ位置)と番号ラベルの位置がずれている場合に、
+/// アンカー(タップ位置)とラベルの位置がずれている場合に、
 /// その間を結ぶ引き出し線(リーダーライン)を描画する。
 class _LeaderLinePainter extends CustomPainter {
   final List<PdfMarker> markers;
@@ -276,20 +285,42 @@ class _LeaderLinePainter extends CustomPainter {
   }
 }
 
-/// 図面上に表示する番号付きピン(ドラッグで移動可能・色/大きさ変更可能)
+/// 図面上に表示するマーカー本体(ドラッグで移動可能・色/大きさ/形/種別変更可能)
+///
+/// markerType により見た目が切り替わる:
+/// - typeNumber: 番号入りの円または四角のピン(従来の見た目)
+/// - typeLine: 数字を出さない線だけのマーカー
+/// - typeCheckV: レ点(チェックマーク)
+/// - typeHollowCircle: 中が透明な丸チェック
 class MarkerPin extends StatelessWidget {
   final PdfMarker marker;
   const MarkerPin({super.key, required this.marker});
 
   @override
   Widget build(BuildContext context) {
-    final fontSize = math.max(10.0, marker.size * 0.46);
+    switch (marker.markerType) {
+      case PdfMarker.typeLine:
+        return _buildLine();
+      case PdfMarker.typeCheckV:
+        return _buildCheckV();
+      case PdfMarker.typeHollowCircle:
+        return _buildHollowCircle();
+      case PdfMarker.typeNumber:
+      default:
+        return _buildNumber();
+    }
+  }
+
+  Widget _buildNumber() {
+    final fontSize = math.max(8.0, marker.size * 0.46);
+    final isSquare = marker.shape == PdfMarker.shapeSquare;
     return Container(
       width: marker.size,
       height: marker.size,
       decoration: BoxDecoration(
         color: Color(marker.colorValue),
-        shape: BoxShape.circle,
+        shape: isSquare ? BoxShape.rectangle : BoxShape.circle,
+        borderRadius: isSquare ? BorderRadius.circular(marker.size * 0.2) : null,
         border: Border.all(color: Colors.white, width: 2),
         boxShadow: const [
           BoxShadow(color: Colors.black38, blurRadius: 3, offset: Offset(0, 1)),
@@ -306,58 +337,172 @@ class MarkerPin extends StatelessWidget {
       ),
     );
   }
+
+  Widget _buildLine() {
+    final length = marker.size * 1.7;
+    final thickness = math.max(3.0, marker.size * 0.22);
+    return Container(
+      width: length,
+      height: thickness,
+      decoration: BoxDecoration(
+        color: Color(marker.colorValue),
+        borderRadius: BorderRadius.circular(thickness / 2),
+        border: Border.all(color: Colors.white, width: 1.5),
+        boxShadow: const [
+          BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCheckV() {
+    return SizedBox(
+      width: marker.size,
+      height: marker.size,
+      child: CustomPaint(
+        painter: _CheckPainter(
+          color: Color(marker.colorValue),
+          strokeWidth: math.max(3.0, marker.size * 0.18),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHollowCircle() {
+    final borderWidth = math.max(3.0, marker.size * 0.16);
+    return Container(
+      width: marker.size,
+      height: marker.size,
+      decoration: BoxDecoration(
+        color: Colors.transparent,
+        shape: BoxShape.circle,
+        border: Border.all(color: Color(marker.colorValue), width: borderWidth),
+      ),
+    );
+  }
 }
 
-/// マーカー編集ダイアログの結果(実行されたアクションと、その時点での色・大きさ)
+/// レ点(チェックマーク)を描画するペインター。視認性向上のため
+/// 白いハロー(縁取り)を背後に描いてから、本体の色の線を描く。
+class _CheckPainter extends CustomPainter {
+  final Color color;
+  final double strokeWidth;
+  _CheckPainter({required this.color, required this.strokeWidth});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width * 0.12, size.height * 0.52)
+      ..lineTo(size.width * 0.42, size.height * 0.82)
+      ..lineTo(size.width * 0.90, size.height * 0.20);
+
+    final haloPaint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = strokeWidth + 2.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawPath(path, haloPaint);
+
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CheckPainter oldDelegate) {
+    return oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
+  }
+}
+
+/// マーカー編集ダイアログの結果(実行されたアクションと、その時点での設定値)
 class MarkerEditResult {
   final String action; // 'save' | 'reset_label' | 'delete' | 'cancel'
   final int color;
   final double size;
-  const MarkerEditResult({required this.action, required this.color, required this.size});
+  final int markerType;
+  final int shape;
+  final int number;
+  const MarkerEditResult({
+    required this.action,
+    required this.color,
+    required this.size,
+    required this.markerType,
+    required this.shape,
+    required this.number,
+  });
 }
 
-/// マーカーの色・大きさ・削除操作を行う共通編集ダイアログ。
+/// マーカーの種別・色・大きさ・形・番号・削除操作を行う共通編集ダイアログ。
 /// PDF/写真どちらのプレビュー画面からも同じUIを利用する。
+/// (※「指摘内容」の自由入力欄は廃止)
 Future<MarkerEditResult?> showMarkerEditDialog(
   BuildContext context, {
   required PdfMarker marker,
-  required TextEditingController noteController,
 }) {
+  int selectedType = marker.markerType;
   int selectedColor = marker.colorValue;
   double selectedSize = marker.size;
+  int selectedShape = marker.shape;
+  final numberController = TextEditingController(text: '${marker.number}');
+
+  const typeOptions = [
+    (PdfMarker.typeNumber, Icons.looks_one_outlined, '番号'),
+    (PdfMarker.typeLine, Icons.horizontal_rule, '線のみ'),
+    (PdfMarker.typeCheckV, Icons.check, 'レ点'),
+    (PdfMarker.typeHollowCircle, Icons.radio_button_unchecked, '○チェック'),
+  ];
 
   return showDialog<MarkerEditResult>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setStateDialog) => AlertDialog(
-        title: Row(
-          children: [
-            CircleAvatar(
-              radius: 14,
-              backgroundColor: Color(selectedColor),
-              child: Text('${marker.number}',
-                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-            ),
-            const SizedBox(width: 10),
-            const Expanded(child: Text('指摘内容を編集')),
-          ],
-        ),
+        title: const Text('マーカーを編集'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
-                controller: noteController,
-                autofocus: true,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: '指摘内容',
-                  border: OutlineInputBorder(),
-                ),
+              const Text('種類', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: typeOptions.map((t) {
+                  final isSelected = selectedType == t.$1;
+                  return ChoiceChip(
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(t.$2, size: 16, color: isSelected ? Colors.white : const Color(0xFF1565C0)),
+                        const SizedBox(width: 4),
+                        Text(t.$3),
+                      ],
+                    ),
+                    selected: isSelected,
+                    selectedColor: const Color(0xFF1565C0),
+                    labelStyle: TextStyle(color: isSelected ? Colors.white : Colors.black87, fontSize: 12),
+                    onSelected: (_) => setStateDialog(() => selectedType = t.$1),
+                  );
+                }).toList(),
               ),
+              if (selectedType == PdfMarker.typeNumber) ...[
+                const SizedBox(height: 16),
+                TextField(
+                  controller: numberController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: '番号',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
-              const Text('番号の色', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              const Text('色', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -385,29 +530,40 @@ Future<MarkerEditResult?> showMarkerEditDialog(
                 }).toList(),
               ),
               const SizedBox(height: 16),
-              const Text('番号の大きさ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Text('大きさ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 8),
+                  Text('${selectedSize.toInt()}px',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                ],
+              ),
+              Slider(
+                value: selectedSize.clamp(PdfMarker.minSize, PdfMarker.maxSize),
+                min: PdfMarker.minSize,
+                max: PdfMarker.maxSize,
+                divisions: ((PdfMarker.maxSize - PdfMarker.minSize) / 2).round(),
+                label: '${selectedSize.toInt()}',
+                onChanged: (v) => setStateDialog(() => selectedSize = v),
+              ),
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 6,
+                runSpacing: 6,
                 children: markerSizeOptions.map((s) {
                   final isSelected = (s - selectedSize).abs() < 0.5;
                   return GestureDetector(
                     onTap: () => setStateDialog(() => selectedSize = s),
                     child: Container(
-                      width: s,
-                      height: s,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: isSelected ? Color(selectedColor) : Colors.grey.shade300,
-                        shape: BoxShape.circle,
-                        border: isSelected ? Border.all(color: Colors.black, width: 2) : null,
+                        color: isSelected ? const Color(0xFF1565C0) : Colors.grey.shade200,
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                      alignment: Alignment.center,
                       child: Text(
                         '${s.toInt()}',
                         style: TextStyle(
+                          fontSize: 11,
                           color: isSelected ? Colors.white : Colors.black54,
-                          fontSize: 10,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -415,18 +571,45 @@ Future<MarkerEditResult?> showMarkerEditDialog(
                   );
                 }).toList(),
               ),
+              if (selectedType == PdfMarker.typeNumber) ...[
+                const SizedBox(height: 12),
+                const Text('形', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('丸'),
+                      selected: selectedShape == PdfMarker.shapeCircle,
+                      onSelected: (_) => setStateDialog(() => selectedShape = PdfMarker.shapeCircle),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('四角'),
+                      selected: selectedShape == PdfMarker.shapeSquare,
+                      onSelected: (_) => setStateDialog(() => selectedShape = PdfMarker.shapeSquare),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 16),
               OutlinedButton.icon(
                 onPressed: () => Navigator.pop(
                   context,
-                  MarkerEditResult(action: 'reset_label', color: selectedColor, size: selectedSize),
+                  MarkerEditResult(
+                    action: 'reset_label',
+                    color: selectedColor,
+                    size: selectedSize,
+                    markerType: selectedType,
+                    shape: selectedShape,
+                    number: int.tryParse(numberController.text) ?? marker.number,
+                  ),
                 ),
                 icon: const Icon(Icons.center_focus_strong, size: 18),
-                label: const Text('番号の位置をタップ地点に戻す'),
+                label: const Text('位置をタップ地点に戻す'),
               ),
               const SizedBox(height: 4),
               Text(
-                '※ 番号ラベルはドラッグで移動できます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。',
+                '※ マーカーはドラッグで移動できます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。',
                 style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
               ),
             ],
@@ -436,21 +619,42 @@ Future<MarkerEditResult?> showMarkerEditDialog(
           TextButton(
             onPressed: () => Navigator.pop(
               context,
-              MarkerEditResult(action: 'delete', color: selectedColor, size: selectedSize),
+              MarkerEditResult(
+                action: 'delete',
+                color: selectedColor,
+                size: selectedSize,
+                markerType: selectedType,
+                shape: selectedShape,
+                number: int.tryParse(numberController.text) ?? marker.number,
+              ),
             ),
             child: const Text('削除', style: TextStyle(color: Colors.redAccent)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(
               context,
-              MarkerEditResult(action: 'cancel', color: selectedColor, size: selectedSize),
+              MarkerEditResult(
+                action: 'cancel',
+                color: selectedColor,
+                size: selectedSize,
+                markerType: selectedType,
+                shape: selectedShape,
+                number: int.tryParse(numberController.text) ?? marker.number,
+              ),
             ),
             child: const Text('閉じる'),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(
               context,
-              MarkerEditResult(action: 'save', color: selectedColor, size: selectedSize),
+              MarkerEditResult(
+                action: 'save',
+                color: selectedColor,
+                size: selectedSize,
+                markerType: selectedType,
+                shape: selectedShape,
+                number: int.tryParse(numberController.text) ?? marker.number,
+              ),
             ),
             child: const Text('保存'),
           ),

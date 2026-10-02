@@ -119,6 +119,22 @@ class CoverScreen extends StatelessWidget {
                   () => cover.qualityDept = v,
                 ),
               ),
+              _LabeledField(
+                label: '水道メーター№',
+                initialValue: cover.waterMeterNo,
+                hint: '例: 12345678',
+                onChanged: (v) => provider.updateCoverField(
+                  () => cover.waterMeterNo = v,
+                ),
+              ),
+              _LabeledField(
+                label: '電気メーター№',
+                initialValue: cover.electricMeterNo,
+                hint: '例: 87654321',
+                onChanged: (v) => provider.updateCoverField(
+                  () => cover.electricMeterNo = v,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),

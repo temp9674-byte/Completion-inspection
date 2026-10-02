@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:share_plus/share_plus.dart';
 
@@ -66,7 +67,12 @@ class ExportService {
   }
 
   /// Excel + 添付PDF図面をまとめて書き出す。
-  /// Webでは各ファイルを順にダウンロードし、Android等ではOSの共有シートを開く。
+  ///
+  /// 【重要】Webでは複数ファイルを連続して downloadBytes() すると、ブラウザの
+  /// 「連続ダウンロードのブロック」機能によって2つ目以降のダウンロードが
+  /// サイレントに無視されてしまうことがあり、これが「図面がダウンロードできない」
+  /// 不具合の原因だった。これを避けるため、Webでは全ファイルを1つのZIPに
+  /// まとめて単一のダウンロードとして書き出す。
   static Future<void> shareXlsxWithPdfs(
     InspectionProject project,
     List<DrawingPdf> pdfs,
@@ -75,11 +81,20 @@ class ExportService {
     final xlsxName = _xlsxFileName(project);
 
     if (kIsWeb) {
-      downloadBytes(bytes, xlsxName, _xlsxMimeType);
-      for (final pdf in pdfs) {
-        if (pdf.bytes.isEmpty) continue;
-        downloadBytes(pdf.bytes, pdf.fileName, pdf.mimeType);
-      }
+      final zipBytes = _buildZip(
+        entries: [
+          _ZipEntryData(name: xlsxName, bytes: bytes),
+          ...pdfs
+              .where((p) => p.bytes.isNotEmpty)
+              .map((p) => _ZipEntryData(name: p.fileName, bytes: p.bytes)),
+        ],
+      );
+      final safeTitle = _sanitizeFileName(
+        project.cover.constructionName.isNotEmpty
+            ? project.cover.constructionName
+            : project.title,
+      );
+      downloadBytes(zipBytes, '$safeTitle.zip', 'application/zip');
       return;
     }
 
@@ -107,6 +122,68 @@ class ExportService {
     );
   }
 
+  /// 図面・写真のみをまとめて書き出す(Excelを含めない)。
+  /// Webでは1つのZIPファイルとしてダウンロードし、Android等では
+  /// OSの共有シートで複数ファイルをまとめて共有する。
+  static Future<void> shareDrawingsOnly(
+    InspectionProject project,
+    List<DrawingPdf> pdfs,
+  ) async {
+    final validPdfs = pdfs.where((p) => p.bytes.isNotEmpty).toList();
+    if (validPdfs.isEmpty) return;
+
+    if (kIsWeb) {
+      final zipBytes = _buildZip(
+        entries: validPdfs
+            .map((p) => _ZipEntryData(name: p.fileName, bytes: p.bytes))
+            .toList(),
+      );
+      final safeTitle = _sanitizeFileName(
+        project.cover.constructionName.isNotEmpty
+            ? project.cover.constructionName
+            : project.title,
+      );
+      downloadBytes(zipBytes, '${safeTitle}_図面写真.zip', 'application/zip');
+      return;
+    }
+
+    final files = validPdfs
+        .map((p) => XFile.fromData(p.bytes, name: p.fileName, mimeType: p.mimeType))
+        .toList();
+    final fileNames = validPdfs.map((p) => p.fileName).toList();
+
+    await SharePlus.instance.share(
+      ShareParams(
+        files: files,
+        fileNameOverrides: fileNames,
+        text: '図面・写真: ${project.cover.constructionName}',
+      ),
+    );
+  }
+
+  /// 複数バイト列を1つのZIPアーカイブにまとめる
+  static Uint8List _buildZip({required List<_ZipEntryData> entries}) {
+    final archive = Archive();
+    final usedNames = <String>{};
+    for (final entry in entries) {
+      var name = entry.name;
+      var counter = 1;
+      while (usedNames.contains(name)) {
+        final dot = entry.name.lastIndexOf('.');
+        if (dot > 0) {
+          name = '${entry.name.substring(0, dot)}_$counter${entry.name.substring(dot)}';
+        } else {
+          name = '${entry.name}_$counter';
+        }
+        counter++;
+      }
+      usedNames.add(name);
+      archive.addFile(ArchiveFile(name, entry.bytes.length, entry.bytes));
+    }
+    final encoded = ZipEncoder().encode(archive);
+    return Uint8List.fromList(encoded ?? <int>[]);
+  }
+
   static String _sanitizeFileName(String name) {
     final cleaned = name
         .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
@@ -114,4 +191,11 @@ class ExportService {
         .trim();
     return cleaned.isEmpty ? '点検リスト' : cleaned;
   }
+}
+
+/// ZIP化するファイルのバイト列とファイル名の組
+class _ZipEntryData {
+  final String name;
+  final Uint8List bytes;
+  const _ZipEntryData({required this.name, required this.bytes});
 }

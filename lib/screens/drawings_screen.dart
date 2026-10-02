@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -194,7 +195,245 @@ class DrawingsScreen extends StatelessWidget {
   }
 }
 
-/// PDFプレビュー画面。ページをタップすると番号付きの指摘マーカーを配置できる。
+/// マーカー配置の「現在のモード」(種別・色・大きさ・形)を保持する軽量クラス
+class MarkerDraftSettings {
+  int markerType;
+  int colorValue;
+  double size;
+  int shape;
+  MarkerDraftSettings({
+    this.markerType = PdfMarker.typeNumber,
+    this.colorValue = PdfMarker.defaultColorValue,
+    this.size = PdfMarker.defaultSize,
+    this.shape = PdfMarker.shapeCircle,
+  });
+}
+
+/// 枠外に配置する「モード選択パネル」。
+/// タップで配置するマーカーの種別(番号/線のみ/レ点/○チェック)・色・大きさを
+/// あらかじめ選んでおき、以降のタップはこの設定が使われる。
+class MarkerModeBar extends StatefulWidget {
+  final MarkerDraftSettings settings;
+  final bool markerMode;
+  final VoidCallback onToggleMarkerMode;
+  final VoidCallback onChanged;
+  const MarkerModeBar({
+    super.key,
+    required this.settings,
+    required this.markerMode,
+    required this.onToggleMarkerMode,
+    required this.onChanged,
+  });
+
+  @override
+  State<MarkerModeBar> createState() => _MarkerModeBarState();
+}
+
+class _MarkerModeBarState extends State<MarkerModeBar> {
+  bool _expanded = false;
+
+  static const _typeOptions = [
+    (PdfMarker.typeNumber, Icons.looks_one_outlined, '番号'),
+    (PdfMarker.typeLine, Icons.horizontal_rule, '線のみ'),
+    (PdfMarker.typeCheckV, Icons.check, 'レ点'),
+    (PdfMarker.typeHollowCircle, Icons.radio_button_unchecked, '○チェック'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFE3F0FF),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: widget.markerMode ? '配置モード:ON' : '配置モード:OFF(表示のみ)',
+                  icon: Icon(
+                    widget.markerMode ? Icons.touch_app : Icons.pan_tool_alt_outlined,
+                    color: const Color(0xFF1565C0),
+                  ),
+                  onPressed: widget.onToggleMarkerMode,
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: _typeOptions.map((t) {
+                        final isSelected = s.markerType == t.$1;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: ChoiceChip(
+                            label: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(t.$2, size: 15, color: isSelected ? Colors.white : const Color(0xFF1565C0)),
+                                const SizedBox(width: 3),
+                                Text(t.$3, style: const TextStyle(fontSize: 12)),
+                              ],
+                            ),
+                            selected: isSelected,
+                            selectedColor: const Color(0xFF1565C0),
+                            onSelected: (_) {
+                              setState(() => s.markerType = t.$1);
+                              widget.onChanged();
+                            },
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '色・大きさを調整',
+                  icon: Icon(
+                    _expanded ? Icons.expand_less : Icons.tune,
+                    color: const Color(0xFF1565C0),
+                  ),
+                  onPressed: () => setState(() => _expanded = !_expanded),
+                ),
+              ],
+            ),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('色', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: markerColorPalette.map((c) {
+                      final isSelected = c == s.colorValue;
+                      return GestureDetector(
+                        onTap: () {
+                          setState(() => s.colorValue = c);
+                          widget.onChanged();
+                        },
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: Color(c),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: isSelected ? Colors.black : Colors.white,
+                              width: isSelected ? 2 : 1,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Text('大きさ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 8),
+                      Text('${s.size.toInt()}px', style: const TextStyle(fontSize: 11)),
+                    ],
+                  ),
+                  Slider(
+                    value: s.size.clamp(PdfMarker.minSize, PdfMarker.maxSize),
+                    min: PdfMarker.minSize,
+                    max: PdfMarker.maxSize,
+                    divisions: ((PdfMarker.maxSize - PdfMarker.minSize) / 2).round(),
+                    label: '${s.size.toInt()}',
+                    onChanged: (v) {
+                      setState(() => s.size = v);
+                      widget.onChanged();
+                    },
+                  ),
+                  if (s.markerType == PdfMarker.typeNumber) ...[
+                    const SizedBox(height: 4),
+                    const Text('形', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        ChoiceChip(
+                          label: const Text('丸', style: TextStyle(fontSize: 12)),
+                          selected: s.shape == PdfMarker.shapeCircle,
+                          onSelected: (_) {
+                            setState(() => s.shape = PdfMarker.shapeCircle);
+                            widget.onChanged();
+                          },
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('四角', style: TextStyle(fontSize: 12)),
+                          selected: s.shape == PdfMarker.shapeSquare,
+                          onSelected: (_) {
+                            setState(() => s.shape = PdfMarker.shapeSquare);
+                            widget.onChanged();
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              widget.markerMode
+                  ? '図面・写真をタップすると選択中のマーカーを配置します(ドラッグで移動できます)'
+                  : 'タップアイコンで配置モードに戻ります(今はピンチで拡大縮小のみ)',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF1565C0)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 新規マーカー配置時、番号タイプの場合のみ番号を確認・編集するための
+/// 小さなダイアログ(指摘内容の自由入力欄はなし)。
+Future<int?> _showNumberInputDialog(BuildContext context, int suggestedNumber, int colorValue) {
+  final controller = TextEditingController(text: '$suggestedNumber');
+  return showDialog<int>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Row(
+        children: [
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: Color(colorValue),
+            child: const Icon(Icons.edit, color: Colors.white, size: 14),
+          ),
+          const SizedBox(width: 10),
+          const Text('番号を配置'),
+        ],
+      ),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: '番号',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('キャンセル')),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(context, int.tryParse(controller.text) ?? suggestedNumber),
+          child: const Text('配置する'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// PDFプレビュー画面。ページをタップすると選択中のマーカーを配置できる。
 class _PdfPreviewScreen extends StatefulWidget {
   final DrawingPdf pdf;
   const _PdfPreviewScreen({required this.pdf});
@@ -209,6 +448,7 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
   bool _loading = true;
   String? _error;
   bool _markerMode = true; // true: タップでマーカー追加 / false: 表示のみ(拡大縮小優先)
+  final MarkerDraftSettings _draft = MarkerDraftSettings();
 
   final Map<int, PdfPageImage> _renderedPages = {};
 
@@ -223,7 +463,12 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
       if (widget.pdf.bytes.isEmpty) {
         throw Exception('PDFデータが空です');
       }
-      final doc = await PdfDocument.openData(widget.pdf.bytes);
+      // 重要: Web版ではpdf.jsがArrayBufferの所有権を移動(transfer)させ、
+      // 渡した元データを空にしてしまう仕様がある。保存されているバイト列
+      // (widget.pdf.bytes)をそのまま渡すと、1回目は開けても元データが
+      // 空になってしまい、2回目以降に同じPDFを開くと「PDFデータが空です」
+      // エラーになる。これを防ぐため、毎回コピーを渡して元データを保護する。
+      final doc = await PdfDocument.openData(Uint8List.fromList(widget.pdf.bytes));
       if (!mounted) return;
       setState(() {
         _document = doc;
@@ -279,76 +524,61 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
 
   Future<void> _onTapAddMarker(double dx, double dy) async {
     final provider = context.read<ProjectProvider>();
-    final nextNumber = provider.nextMarkerNumber(widget.pdf.id);
-    final noteController = TextEditingController();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Row(
-          children: [
-            CircleAvatar(
-              radius: 14,
-              backgroundColor: const Color(0xFF1565C0),
-              child: Text('$nextNumber',
-                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-            ),
-            const SizedBox(width: 10),
-            const Text('番号を配置'),
-          ],
-        ),
-        content: TextField(
-          controller: noteController,
-          autofocus: true,
-          maxLines: 2,
-          decoration: const InputDecoration(
-            labelText: '指摘内容(任意)',
-            hintText: '例: クロス破れ、傷あり など',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
-          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('配置する')),
-        ],
-      ),
-    );
-
-    if (confirmed == true && mounted) {
-      await provider.addMarker(
-        pdfId: widget.pdf.id,
-        pageNumber: _pageIndex,
-        dx: dx,
-        dy: dy,
-        note: noteController.text.trim(),
-      );
+    int? number;
+    if (_draft.markerType == PdfMarker.typeNumber) {
+      final suggested = provider.nextMarkerNumber(widget.pdf.id);
+      number = await _showNumberInputDialog(context, suggested, _draft.colorValue);
+      if (number == null) return; // キャンセル
     }
+    if (!mounted) return;
+    await provider.addMarker(
+      pdfId: widget.pdf.id,
+      pageNumber: _pageIndex,
+      dx: dx,
+      dy: dy,
+      number: number,
+      markerType: _draft.markerType,
+      shape: _draft.shape,
+      colorValue: _draft.colorValue,
+      size: _draft.size,
+    );
   }
 
   Future<void> _onTapMarker(PdfMarker marker) async {
     final provider = context.read<ProjectProvider>();
-    final noteController = TextEditingController(text: marker.note);
 
-    final result = await showMarkerEditDialog(
-      context,
-      marker: marker,
-      noteController: noteController,
-    );
+    final result = await showMarkerEditDialog(context, marker: marker);
 
     if (!mounted || result == null) return;
     if (result.action == 'save') {
-      await provider.updateMarkerNote(marker.id, noteController.text.trim());
-      await provider.updateMarkerStyle(marker.id, colorValue: result.color, size: result.size);
+      await provider.updateMarkerStyle(
+        marker.id,
+        colorValue: result.color,
+        size: result.size,
+        markerType: result.markerType,
+        shape: result.shape,
+      );
+      if (result.markerType == PdfMarker.typeNumber) {
+        await provider.updateMarkerNumber(marker.id, result.number);
+      }
     } else if (result.action == 'reset_label') {
-      await provider.updateMarkerNote(marker.id, noteController.text.trim());
-      await provider.updateMarkerStyle(marker.id, colorValue: result.color, size: result.size);
+      await provider.updateMarkerStyle(
+        marker.id,
+        colorValue: result.color,
+        size: result.size,
+        markerType: result.markerType,
+        shape: result.shape,
+      );
+      if (result.markerType == PdfMarker.typeNumber) {
+        await provider.updateMarkerNumber(marker.id, result.number);
+      }
       await provider.resetMarkerLabelOffset(marker.id);
     } else if (result.action == 'delete') {
       final ok = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('削除確認'),
-          content: Text('番号${marker.number}を削除しますか?'),
+          content: const Text('このマーカーを削除しますか?'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
             ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('削除')),
@@ -369,13 +599,6 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.pdf.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          IconButton(
-            tooltip: _markerMode ? '番号配置モード:ON' : '番号配置モード:OFF(表示のみ)',
-            icon: Icon(_markerMode ? Icons.push_pin : Icons.push_pin_outlined),
-            onPressed: () => setState(() => _markerMode = !_markerMode),
-          ),
-        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -388,28 +611,11 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
                 )
               : Column(
                   children: [
-                    Container(
-                      width: double.infinity,
-                      color: const Color(0xFFE3F0FF),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _markerMode ? Icons.touch_app : Icons.pan_tool_alt_outlined,
-                            size: 16,
-                            color: const Color(0xFF1565C0),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              _markerMode
-                                  ? '図面をタップすると番号を配置できます(番号や位置はドラッグで移動できます)'
-                                  : 'ピンのアイコンをタップすると配置モードに戻ります(今はピンチで拡大縮小のみ)',
-                              style: const TextStyle(fontSize: 12, color: Color(0xFF1565C0)),
-                            ),
-                          ),
-                        ],
-                      ),
+                    MarkerModeBar(
+                      settings: _draft,
+                      markerMode: _markerMode,
+                      onToggleMarkerMode: () => setState(() => _markerMode = !_markerMode),
+                      onChanged: () => setState(() {}),
                     ),
                     Expanded(
                       child: _buildPageView(provider),
@@ -466,7 +672,7 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
   }
 }
 
-/// 写真プレビュー画面。PDFと同様にタップして番号付きの指摘マーカーを配置できる。
+/// 写真プレビュー画面。PDFと同様にタップして選択中のマーカーを配置できる。
 /// 写真は単一ページとして扱う(pageNumberは常に1)。
 class _PhotoPreviewScreen extends StatefulWidget {
   final DrawingPdf drawing;
@@ -480,6 +686,7 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
   bool _markerMode = true;
   double _aspectRatio = 1.0;
   bool _sizeResolved = false;
+  final MarkerDraftSettings _draft = MarkerDraftSettings();
 
   @override
   void initState() {
@@ -507,76 +714,61 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
 
   Future<void> _onTapAddMarker(double dx, double dy) async {
     final provider = context.read<ProjectProvider>();
-    final nextNumber = provider.nextMarkerNumber(widget.drawing.id);
-    final noteController = TextEditingController();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Row(
-          children: [
-            CircleAvatar(
-              radius: 14,
-              backgroundColor: const Color(0xFF1565C0),
-              child: Text('$nextNumber',
-                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-            ),
-            const SizedBox(width: 10),
-            const Text('番号を配置'),
-          ],
-        ),
-        content: TextField(
-          controller: noteController,
-          autofocus: true,
-          maxLines: 2,
-          decoration: const InputDecoration(
-            labelText: '指摘内容(任意)',
-            hintText: '例: クロス破れ、傷あり など',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
-          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('配置する')),
-        ],
-      ),
-    );
-
-    if (confirmed == true && mounted) {
-      await provider.addMarker(
-        pdfId: widget.drawing.id,
-        pageNumber: 1,
-        dx: dx,
-        dy: dy,
-        note: noteController.text.trim(),
-      );
+    int? number;
+    if (_draft.markerType == PdfMarker.typeNumber) {
+      final suggested = provider.nextMarkerNumber(widget.drawing.id);
+      number = await _showNumberInputDialog(context, suggested, _draft.colorValue);
+      if (number == null) return; // キャンセル
     }
+    if (!mounted) return;
+    await provider.addMarker(
+      pdfId: widget.drawing.id,
+      pageNumber: 1,
+      dx: dx,
+      dy: dy,
+      number: number,
+      markerType: _draft.markerType,
+      shape: _draft.shape,
+      colorValue: _draft.colorValue,
+      size: _draft.size,
+    );
   }
 
   Future<void> _onTapMarker(PdfMarker marker) async {
     final provider = context.read<ProjectProvider>();
-    final noteController = TextEditingController(text: marker.note);
 
-    final result = await showMarkerEditDialog(
-      context,
-      marker: marker,
-      noteController: noteController,
-    );
+    final result = await showMarkerEditDialog(context, marker: marker);
 
     if (!mounted || result == null) return;
     if (result.action == 'save') {
-      await provider.updateMarkerNote(marker.id, noteController.text.trim());
-      await provider.updateMarkerStyle(marker.id, colorValue: result.color, size: result.size);
+      await provider.updateMarkerStyle(
+        marker.id,
+        colorValue: result.color,
+        size: result.size,
+        markerType: result.markerType,
+        shape: result.shape,
+      );
+      if (result.markerType == PdfMarker.typeNumber) {
+        await provider.updateMarkerNumber(marker.id, result.number);
+      }
     } else if (result.action == 'reset_label') {
-      await provider.updateMarkerNote(marker.id, noteController.text.trim());
-      await provider.updateMarkerStyle(marker.id, colorValue: result.color, size: result.size);
+      await provider.updateMarkerStyle(
+        marker.id,
+        colorValue: result.color,
+        size: result.size,
+        markerType: result.markerType,
+        shape: result.shape,
+      );
+      if (result.markerType == PdfMarker.typeNumber) {
+        await provider.updateMarkerNumber(marker.id, result.number);
+      }
       await provider.resetMarkerLabelOffset(marker.id);
     } else if (result.action == 'delete') {
       final ok = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('削除確認'),
-          content: Text('番号${marker.number}を削除しますか?'),
+          content: const Text('このマーカーを削除しますか?'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
             ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('削除')),
@@ -600,40 +792,16 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.drawing.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          IconButton(
-            tooltip: _markerMode ? '番号配置モード:ON' : '番号配置モード:OFF(表示のみ)',
-            icon: Icon(_markerMode ? Icons.push_pin : Icons.push_pin_outlined),
-            onPressed: () => setState(() => _markerMode = !_markerMode),
-          ),
-        ],
       ),
       body: !_sizeResolved
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                Container(
-                  width: double.infinity,
-                  color: const Color(0xFFE3F0FF),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _markerMode ? Icons.touch_app : Icons.pan_tool_alt_outlined,
-                        size: 16,
-                        color: const Color(0xFF1565C0),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _markerMode
-                              ? '写真をタップすると番号を配置できます(番号や位置はドラッグで移動できます)'
-                              : 'ピンのアイコンをタップすると配置モードに戻ります(今はピンチで拡大縮小のみ)',
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF1565C0)),
-                        ),
-                      ),
-                    ],
-                  ),
+                MarkerModeBar(
+                  settings: _draft,
+                  markerMode: _markerMode,
+                  onToggleMarkerMode: () => setState(() => _markerMode = !_markerMode),
+                  onChanged: () => setState(() {}),
                 ),
                 Expanded(
                   child: MarkerAnnotatedImage(

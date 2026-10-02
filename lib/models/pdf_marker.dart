@@ -1,19 +1,25 @@
 import 'package:hive/hive.dart';
 
-/// 図面PDF上に配置する指摘箇所マーカー(番号ピン)
+/// 図面PDF上に配置する指摘箇所マーカー(番号ピン・線・チェック等)
 class PdfMarker extends HiveObject {
   String id;
   String pdfId; // 対象のDrawingPdf.id
   int pageNumber; // 何ページ目に配置したか(1始まり)
   double dx; // ページ幅に対する相対X座標(0.0〜1.0)= タップした位置(アンカー)
   double dy; // ページ高さに対する相対Y座標(0.0〜1.0)= タップした位置(アンカー)
-  int number; // 表示する番号
-  String note; // 指摘内容メモ(任意)
+  int number; // 表示する番号(番号タイプの時のみ画面に表示される。並び順の基準にも使う)
+  String note; // 指摘内容メモ(旧バージョンの名残。現在はUIから入力欄を廃止)
   DateTime createdAt;
 
   // ---- 表示スタイル ----
-  int colorValue; // 番号ラベルの色(ARGB int値)
-  double size; // 番号ラベルの直径(px)
+  int colorValue; // マーカーの色(ARGB int値)
+  double size; // マーカーの直径・長さ(px)
+
+  // ---- マーカー種別・形状 ----
+  // markerType: 0=番号 1=線のみ 2=レ点チェック 3=○チェック(中が透明)
+  int markerType;
+  // shape: 0=円形 1=四角形 (番号タイプの地の形に使用)
+  int shape;
 
   // ---- ラベル位置(アンカーからの相対オフセット) ----
   // アンカー(dx, dy)を基準に、ページ幅/高さに対する相対オフセット値で
@@ -23,6 +29,18 @@ class PdfMarker extends HiveObject {
 
   static const int defaultColorValue = 0xFFE53935; // 従来の赤色
   static const double defaultSize = 28.0;
+  static const double minSize = 10.0;
+  static const double maxSize = 64.0;
+
+  // マーカー種別の定数
+  static const int typeNumber = 0; // 番号ピン
+  static const int typeLine = 1; // 線のみ(数字を出さない)
+  static const int typeCheckV = 2; // レ点チェック
+  static const int typeHollowCircle = 3; // ○チェック(中が透明)
+
+  // 形状の定数
+  static const int shapeCircle = 0;
+  static const int shapeSquare = 1;
 
   PdfMarker({
     required this.id,
@@ -35,6 +53,8 @@ class PdfMarker extends HiveObject {
     required this.createdAt,
     this.colorValue = defaultColorValue,
     this.size = defaultSize,
+    this.markerType = typeNumber,
+    this.shape = shapeCircle,
     this.labelDx = 0.0,
     this.labelDy = 0.0,
   });
@@ -59,19 +79,21 @@ class PdfMarkerAdapter extends TypeAdapter<PdfMarker> {
       number: fields[5] as int,
       note: fields[6] as String? ?? '',
       createdAt: fields[7] as DateTime,
-      // 以下は追加フィールド。旧データ(フィールド8以降が存在しない)は
+      // 以下は追加フィールド。旧データ(フィールドが存在しない)は
       // デフォルト値にフォールバックすることで後方互換性を保つ。
       colorValue: fields[8] as int? ?? PdfMarker.defaultColorValue,
       size: fields[9] as double? ?? PdfMarker.defaultSize,
       labelDx: fields[10] as double? ?? 0.0,
       labelDy: fields[11] as double? ?? 0.0,
+      markerType: fields[12] as int? ?? PdfMarker.typeNumber,
+      shape: fields[13] as int? ?? PdfMarker.shapeCircle,
     );
   }
 
   @override
   void write(BinaryWriter writer, PdfMarker obj) {
     writer
-      ..writeByte(12)
+      ..writeByte(14)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -95,6 +117,10 @@ class PdfMarkerAdapter extends TypeAdapter<PdfMarker> {
       ..writeByte(10)
       ..write(obj.labelDx)
       ..writeByte(11)
-      ..write(obj.labelDy);
+      ..write(obj.labelDy)
+      ..writeByte(12)
+      ..write(obj.markerType)
+      ..writeByte(13)
+      ..write(obj.shape);
   }
 }

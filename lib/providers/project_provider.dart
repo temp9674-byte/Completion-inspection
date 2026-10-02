@@ -208,6 +208,11 @@ class ProjectProvider extends ChangeNotifier {
     required int pageNumber,
     required double dx,
     required double dy,
+    int? number,
+    int markerType = PdfMarker.typeNumber,
+    int shape = PdfMarker.shapeCircle,
+    int? colorValue,
+    double? size,
     String note = '',
   }) async {
     final marker = PdfMarker(
@@ -216,9 +221,13 @@ class ProjectProvider extends ChangeNotifier {
       pageNumber: pageNumber,
       dx: dx,
       dy: dy,
-      number: nextMarkerNumber(pdfId),
+      number: number ?? nextMarkerNumber(pdfId),
       note: note,
       createdAt: DateTime.now(),
+      markerType: markerType,
+      shape: shape,
+      colorValue: colorValue ?? PdfMarker.defaultColorValue,
+      size: size ?? PdfMarker.defaultSize,
     );
     await StorageService.markersBox.put(marker.id, marker);
     notifyListeners();
@@ -233,12 +242,29 @@ class ProjectProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 番号ラベルの色・大きさを変更する
-  Future<void> updateMarkerStyle(String markerId, {int? colorValue, double? size}) async {
+  /// 番号を変更する(手動で番号を指定できるようにするため)
+  Future<void> updateMarkerNumber(String markerId, int number) async {
+    final marker = StorageService.markersBox.get(markerId);
+    if (marker == null) return;
+    marker.number = number;
+    await marker.save();
+    notifyListeners();
+  }
+
+  /// マーカーの色・大きさ・種別・形状を変更する
+  Future<void> updateMarkerStyle(
+    String markerId, {
+    int? colorValue,
+    double? size,
+    int? markerType,
+    int? shape,
+  }) async {
     final marker = StorageService.markersBox.get(markerId);
     if (marker == null) return;
     if (colorValue != null) marker.colorValue = colorValue;
     if (size != null) marker.size = size;
+    if (markerType != null) marker.markerType = markerType;
+    if (shape != null) marker.shape = shape;
     await marker.save();
     notifyListeners();
   }

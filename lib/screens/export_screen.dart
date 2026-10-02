@@ -93,7 +93,17 @@ class _ExportScreenState extends State<ExportScreen> {
                       await ExportService.shareXlsxWithPdfs(project, pdfs);
                     }),
             icon: const Icon(Icons.folder_zip_outlined),
-            label: const Text('Excel + 図面・写真をまとめて共有'),
+            label: const Text('Excel + 図面・写真をまとめて共有(ZIP)'),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _busy || pdfs.isEmpty
+                ? null
+                : () => _run(() async {
+                      await ExportService.shareDrawingsOnly(project, pdfs);
+                    }),
+            icon: const Icon(Icons.picture_as_pdf_outlined),
+            label: const Text('図面・写真だけを書き出す'),
           ),
           if (_busy) ...[
             const SizedBox(height: 20),
