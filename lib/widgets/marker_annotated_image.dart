@@ -128,15 +128,18 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
 
   /// 1つのマーカーに対する描画ウィジェットを生成する。
   ///
-  /// - 番号タイプ(typeNumber): 従来通り「アンカー(タップ位置、白丸)」と
-  ///   「ラベル(数字本体)」を別々にドラッグできる仕組みを維持する。
-  ///   (番号を見やすい位置にずらしたいケースがあるため)
-  /// - 線のみ/レ点/○チェック等のスタンプ系タイプ: アンカーとラベルを分離せず、
+  /// - 番号タイプ(typeNumber)・線のみタイプ(typeLine): 「アンカー(タップ位置、
+  ///   白丸)」と「ラベル」を別々にドラッグできる仕組みを使う。
+  ///   番号は見やすい位置にずらせるように、線のみは好きな方向・長さに
+  ///   自由に引っ張って伸ばせるようにするため。
+  ///   線のみタイプの場合、ラベル自体には固定の横棒を表示せず、
+  ///   アンカー〜ラベル間を結ぶ引き出し線(リーダーライン)そのものを
+  ///   「線」として見せる(そのため太く描画する)。
+  /// - レ点/○チェック等のスタンプ系タイプ: アンカーとラベルを分離せず、
   ///   タップした位置に1つのスタンプとして表示し、そのままドラッグで移動する。
-  ///   (これらは引き出し線が不要で、以前はラベルだけ動かした際に
-  ///   見えない位置にアンカーの白丸と線が残ってしまう不具合があった)
   List<Widget> _buildMarkerWidgets(PdfMarker m, Size size) {
-    final isStampType = m.markerType != PdfMarker.typeNumber;
+    final isStampType = m.markerType == PdfMarker.typeCheckV ||
+        m.markerType == PdfMarker.typeHollowCircle;
 
     if (isStampType) {
       Offset anchorPixel = Offset(m.dx * size.width, m.dy * size.height);
@@ -221,9 +224,12 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
         ),
       ),
       // ラベル(マーカー本体。自由に移動可能)
+      // - 番号タイプ: 数字入りピンを表示
+      // - 線のみタイプ: 固定の横棒は表示せず、先端の小さな丸ハンドルのみ表示。
+      //   「線」そのものはアンカー〜ラベル間のリーダーラインとして描画される。
       Positioned(
-        left: labelPixel.dx - m.size / 2,
-        top: labelPixel.dy - m.size / 2,
+        left: labelPixel.dx - (m.markerType == PdfMarker.typeLine ? anchorDiameter : m.size) / 2,
+        top: labelPixel.dy - (m.markerType == PdfMarker.typeLine ? anchorDiameter : m.size) / 2,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onTapMarker(m),
@@ -238,7 +244,20 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
             setState(() => _dragPixelDelta += details.delta);
           },
           onPanEnd: (_) => _finishDrag(m, size),
-          child: MarkerPin(marker: m),
+          child: m.markerType == PdfMarker.typeLine
+              ? Container(
+                  width: anchorDiameter,
+                  height: anchorDiameter,
+                  decoration: BoxDecoration(
+                    color: Color(m.colorValue),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2.5),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
+                    ],
+                  ),
+                )
+              : MarkerPin(marker: m),
         ),
       ),
     ];
@@ -284,9 +303,11 @@ class _LeaderLinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size canvasSize) {
     for (final m in markers) {
-      // 線のみ/レ点/○チェック等のスタンプ系マーカーはアンカーとラベルを
+      // レ点/○チェック等のスタンプ系マーカーはアンカーとラベルを
       // 分離しないため、引き出し線を描画する必要がない。
-      if (m.markerType != PdfMarker.typeNumber) continue;
+      final isLineType = m.markerType == PdfMarker.typeLine;
+      final isNumberType = m.markerType == PdfMarker.typeNumber;
+      if (!isLineType && !isNumberType) continue;
 
       Offset anchorPixel = Offset(m.dx * size.width, m.dy * size.height);
       Offset labelPixel = Offset(
@@ -305,8 +326,29 @@ class _LeaderLinePainter extends CustomPainter {
       }
 
       final distance = (anchorPixel - labelPixel).distance;
-      if (distance < 1.0) continue; // 同位置ならラインは不要
 
+      if (isLineType) {
+        // 線のみタイプ: このリーダーライン自体を「引っ張って伸ばした線」として
+        // 太く描画する。最低でもマーカーの大きさ分の長さは表示する(初期配置時、
+        // アンカーとラベルが同位置でも線が見えるように)。
+        final thickness = math.max(3.0, m.size * 0.22);
+        final paint = Paint()
+          ..color = Color(m.colorValue)
+          ..strokeWidth = thickness
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke;
+        if (distance < 1.0) {
+          // アンカーとラベルが同位置の場合は、右方向へ既定の長さの線を表示する
+          final defaultLength = m.size * 1.7;
+          canvas.drawLine(anchorPixel, anchorPixel + Offset(defaultLength, 0), paint);
+        } else {
+          canvas.drawLine(anchorPixel, labelPixel, paint);
+        }
+        continue;
+      }
+
+      // 番号タイプ: 従来通りの細い引き出し線
+      if (distance < 1.0) continue; // 同位置ならラインは不要
       final paint = Paint()
         ..color = Color(m.colorValue).withValues(alpha: 0.85)
         ..strokeWidth = 2.0
@@ -634,7 +676,7 @@ Future<MarkerEditResult?> showMarkerEditDialog(
                   ],
                 ),
               ],
-              if (selectedType == PdfMarker.typeNumber) ...[
+              if (selectedType == PdfMarker.typeNumber || selectedType == PdfMarker.typeLine) ...[
                 const SizedBox(height: 16),
                 OutlinedButton.icon(
                   onPressed: () => Navigator.pop(
@@ -649,11 +691,15 @@ Future<MarkerEditResult?> showMarkerEditDialog(
                     ),
                   ),
                   icon: const Icon(Icons.center_focus_strong, size: 18),
-                  label: const Text('番号の位置をタップ地点に戻す'),
+                  label: Text(selectedType == PdfMarker.typeNumber
+                      ? '番号の位置をタップ地点に戻す'
+                      : '線の長さ・向きをリセット'),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '※ 番号はドラッグで移動できます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。',
+                  selectedType == PdfMarker.typeNumber
+                      ? '※ 番号はドラッグで移動できます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。'
+                      : '※ 線の先端(丸いハンドル)をドラッグすると、好きな方向・長さに線を引っ張れます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。',
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                 ),
               ] else
