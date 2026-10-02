@@ -126,9 +126,48 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
     );
   }
 
-  /// 1つのマーカーに対する「アンカー(タップ位置)」と「ラベル(表示要素)」の
-  /// 2つのドラッグ可能ウィジェットを生成する。
+  /// 1つのマーカーに対する描画ウィジェットを生成する。
+  ///
+  /// - 番号タイプ(typeNumber): 従来通り「アンカー(タップ位置、白丸)」と
+  ///   「ラベル(数字本体)」を別々にドラッグできる仕組みを維持する。
+  ///   (番号を見やすい位置にずらしたいケースがあるため)
+  /// - 線のみ/レ点/○チェック等のスタンプ系タイプ: アンカーとラベルを分離せず、
+  ///   タップした位置に1つのスタンプとして表示し、そのままドラッグで移動する。
+  ///   (これらは引き出し線が不要で、以前はラベルだけ動かした際に
+  ///   見えない位置にアンカーの白丸と線が残ってしまう不具合があった)
   List<Widget> _buildMarkerWidgets(PdfMarker m, Size size) {
+    final isStampType = m.markerType != PdfMarker.typeNumber;
+
+    if (isStampType) {
+      Offset anchorPixel = Offset(m.dx * size.width, m.dy * size.height);
+      final isDraggingThis = _draggingMarkerId == m.id;
+      if (isDraggingThis) {
+        anchorPixel += _dragPixelDelta;
+      }
+      return [
+        Positioned(
+          left: anchorPixel.dx - m.size / 2,
+          top: anchorPixel.dy - m.size / 2,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onTapMarker(m),
+            onPanStart: (_) {
+              setState(() {
+                _draggingMarkerId = m.id;
+                _draggingIsAnchor = true;
+                _dragPixelDelta = Offset.zero;
+              });
+            },
+            onPanUpdate: (details) {
+              setState(() => _dragPixelDelta += details.delta);
+            },
+            onPanEnd: (_) => _finishDrag(m, size),
+            child: MarkerPin(marker: m),
+          ),
+        ),
+      ];
+    }
+
     Offset anchorPixel = Offset(m.dx * size.width, m.dy * size.height);
     Offset labelPixel = Offset(
       (m.dx + m.labelDx) * size.width,
@@ -245,6 +284,10 @@ class _LeaderLinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size canvasSize) {
     for (final m in markers) {
+      // 線のみ/レ点/○チェック等のスタンプ系マーカーはアンカーとラベルを
+      // 分離しないため、引き出し線を描画する必要がない。
+      if (m.markerType != PdfMarker.typeNumber) continue;
+
       Offset anchorPixel = Offset(m.dx * size.width, m.dy * size.height);
       Offset labelPixel = Offset(
         (m.dx + m.labelDx) * size.width,
@@ -591,27 +634,33 @@ Future<MarkerEditResult?> showMarkerEditDialog(
                   ],
                 ),
               ],
-              const SizedBox(height: 16),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pop(
-                  context,
-                  MarkerEditResult(
-                    action: 'reset_label',
-                    color: selectedColor,
-                    size: selectedSize,
-                    markerType: selectedType,
-                    shape: selectedShape,
-                    number: int.tryParse(numberController.text) ?? marker.number,
+              if (selectedType == PdfMarker.typeNumber) ...[
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(
+                    context,
+                    MarkerEditResult(
+                      action: 'reset_label',
+                      color: selectedColor,
+                      size: selectedSize,
+                      markerType: selectedType,
+                      shape: selectedShape,
+                      number: int.tryParse(numberController.text) ?? marker.number,
+                    ),
                   ),
+                  icon: const Icon(Icons.center_focus_strong, size: 18),
+                  label: const Text('番号の位置をタップ地点に戻す'),
                 ),
-                icon: const Icon(Icons.center_focus_strong, size: 18),
-                label: const Text('位置をタップ地点に戻す'),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '※ マーカーはドラッグで移動できます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。',
-                style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-              ),
+                const SizedBox(height: 4),
+                Text(
+                  '※ 番号はドラッグで移動できます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                ),
+              ] else
+                Text(
+                  '※ マーカーは直接ドラッグして位置を調整できます。',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                ),
             ],
           ),
         ),
