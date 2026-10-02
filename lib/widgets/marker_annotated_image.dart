@@ -190,12 +190,12 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
 
     const anchorDiameter = 16.0;
     final isLineType = m.markerType == PdfMarker.typeLine;
-    // 線のみタイプは、普段は両端の丸いハンドルを非表示にして線だけをスッキリ
-    // 見せる。ドラッグ操作中(つかんでいる間)だけ、操作している端の丸を
-    // 一時的に表示してフィードバックする。タップ領域自体は常に存在する
-    // (透明なヒットエリア)ので、操作性は変わらない。
-    final showAnchorHandle = !isLineType || (isDraggingThis && _draggingIsAnchor);
-    final showLabelHandle = !isLineType || (isDraggingThis && !_draggingIsAnchor);
+    // 線のみタイプは、つかんでいる間は両端の丸いハンドルをはっきり表示し、
+    // 操作していない間は「薄く・小さく」表示して目立たなくする。
+    // (完全に透明にすると、どこをつかんで線を引っ張れば良いか分からなく
+    // なってしまうため、常にうっすらヒントが見える状態を保つ)
+    final anchorActive = isDraggingThis && _draggingIsAnchor;
+    final labelActive = isDraggingThis && !_draggingIsAnchor;
 
     return [
       // アンカー(最初にタップした位置)。白い小さな丸でラベルと区別する。
@@ -216,19 +216,33 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
             setState(() => _dragPixelDelta += details.delta);
           },
           onPanEnd: (_) => _finishDrag(m, size),
-          child: Container(
+          // 当たり判定(SizedBox)は常に一定サイズに固定し、見た目(AnimatedContainer)
+          // だけを縮小・薄く表示する。これにより、ヒントが小さく見えていても
+          // タップ・ドラッグのしやすさは変わらない。
+          child: SizedBox(
             width: anchorDiameter,
             height: anchorDiameter,
-            decoration: showAnchorHandle
-                ? BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Color(m.colorValue), width: 2.5),
-                    boxShadow: const [
-                      BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
-                    ],
-                  )
-                : const BoxDecoration(color: Colors.transparent),
+            child: Center(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: isLineType && !anchorActive ? anchorDiameter * 0.45 : anchorDiameter,
+                height: isLineType && !anchorActive ? anchorDiameter * 0.45 : anchorDiameter,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: isLineType && !anchorActive ? 0.55 : 1.0),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Color(m.colorValue)
+                        .withValues(alpha: isLineType && !anchorActive ? 0.55 : 1.0),
+                    width: isLineType && !anchorActive ? 1.5 : 2.5,
+                  ),
+                  boxShadow: isLineType && !anchorActive
+                      ? const []
+                      : const [
+                          BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
+                        ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -253,20 +267,32 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
             setState(() => _dragPixelDelta += details.delta);
           },
           onPanEnd: (_) => _finishDrag(m, size),
+          // 当たり判定(SizedBox)は常に一定サイズに固定し、見た目だけを
+          // 縮小・薄く表示する(アンカー側と同じ方針)。
           child: isLineType
-              ? Container(
+              ? SizedBox(
                   width: anchorDiameter,
                   height: anchorDiameter,
-                  decoration: showLabelHandle
-                      ? BoxDecoration(
-                          color: Color(m.colorValue),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2.5),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
-                          ],
-                        )
-                      : const BoxDecoration(color: Colors.transparent),
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      width: labelActive ? anchorDiameter : anchorDiameter * 0.45,
+                      height: labelActive ? anchorDiameter : anchorDiameter * 0.45,
+                      decoration: BoxDecoration(
+                        color: Color(m.colorValue).withValues(alpha: labelActive ? 1.0 : 0.55),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: labelActive ? 1.0 : 0.55),
+                          width: labelActive ? 2.5 : 1.5,
+                        ),
+                        boxShadow: labelActive
+                            ? const [
+                                BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
+                              ]
+                            : const [],
+                      ),
+                    ),
+                  ),
                 )
               : MarkerPin(marker: m),
         ),
