@@ -189,6 +189,13 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
     }
 
     const anchorDiameter = 16.0;
+    final isLineType = m.markerType == PdfMarker.typeLine;
+    // 線のみタイプは、普段は両端の丸いハンドルを非表示にして線だけをスッキリ
+    // 見せる。ドラッグ操作中(つかんでいる間)だけ、操作している端の丸を
+    // 一時的に表示してフィードバックする。タップ領域自体は常に存在する
+    // (透明なヒットエリア)ので、操作性は変わらない。
+    final showAnchorHandle = !isLineType || (isDraggingThis && _draggingIsAnchor);
+    final showLabelHandle = !isLineType || (isDraggingThis && !_draggingIsAnchor);
 
     return [
       // アンカー(最初にタップした位置)。白い小さな丸でラベルと区別する。
@@ -212,24 +219,26 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
           child: Container(
             width: anchorDiameter,
             height: anchorDiameter,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              border: Border.all(color: Color(m.colorValue), width: 2.5),
-              boxShadow: const [
-                BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
-              ],
-            ),
+            decoration: showAnchorHandle
+                ? BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Color(m.colorValue), width: 2.5),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
+                    ],
+                  )
+                : const BoxDecoration(color: Colors.transparent),
           ),
         ),
       ),
       // ラベル(マーカー本体。自由に移動可能)
       // - 番号タイプ: 数字入りピンを表示
-      // - 線のみタイプ: 固定の横棒は表示せず、先端の小さな丸ハンドルのみ表示。
+      // - 線のみタイプ: 固定の横棒は表示せず、ドラッグ中のみ先端の丸ハンドルを表示。
       //   「線」そのものはアンカー〜ラベル間のリーダーラインとして描画される。
       Positioned(
-        left: labelPixel.dx - (m.markerType == PdfMarker.typeLine ? anchorDiameter : m.size) / 2,
-        top: labelPixel.dy - (m.markerType == PdfMarker.typeLine ? anchorDiameter : m.size) / 2,
+        left: labelPixel.dx - (isLineType ? anchorDiameter : m.size) / 2,
+        top: labelPixel.dy - (isLineType ? anchorDiameter : m.size) / 2,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onTapMarker(m),
@@ -244,18 +253,20 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
             setState(() => _dragPixelDelta += details.delta);
           },
           onPanEnd: (_) => _finishDrag(m, size),
-          child: m.markerType == PdfMarker.typeLine
+          child: isLineType
               ? Container(
                   width: anchorDiameter,
                   height: anchorDiameter,
-                  decoration: BoxDecoration(
-                    color: Color(m.colorValue),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2.5),
-                    boxShadow: const [
-                      BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
-                    ],
-                  ),
+                  decoration: showLabelHandle
+                      ? BoxDecoration(
+                          color: Color(m.colorValue),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
+                          ],
+                        )
+                      : const BoxDecoration(color: Colors.transparent),
                 )
               : MarkerPin(marker: m),
         ),

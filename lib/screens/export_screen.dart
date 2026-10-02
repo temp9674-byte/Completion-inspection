@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/project_provider.dart';
+import '../services/drawing_export_builder.dart';
 import '../services/export_service.dart';
 
 /// Excel書き出し・共有画面
@@ -90,7 +91,11 @@ class _ExportScreenState extends State<ExportScreen> {
             onPressed: _busy || pdfs.isEmpty
                 ? null
                 : () => _run(() async {
-                      await ExportService.shareXlsxWithPdfs(project, pdfs);
+                      final exportable = await DrawingExportBuilder.buildAll(
+                        pdfs,
+                        provider.markersForPdf,
+                      );
+                      await ExportService.shareXlsxWithPdfs(project, exportable);
                     }),
             icon: const Icon(Icons.folder_zip_outlined),
             label: const Text('Excel + 図面・写真をまとめて共有(ZIP)'),
@@ -100,7 +105,11 @@ class _ExportScreenState extends State<ExportScreen> {
             onPressed: _busy || pdfs.isEmpty
                 ? null
                 : () => _run(() async {
-                      await ExportService.shareDrawingsOnly(project, pdfs);
+                      final exportable = await DrawingExportBuilder.buildAll(
+                        pdfs,
+                        provider.markersForPdf,
+                      );
+                      await ExportService.shareDrawingsOnly(project, exportable);
                     }),
             icon: const Icon(Icons.picture_as_pdf_outlined),
             label: const Text('図面・写真だけを書き出す'),
@@ -108,6 +117,13 @@ class _ExportScreenState extends State<ExportScreen> {
           if (_busy) ...[
             const SizedBox(height: 20),
             const Center(child: CircularProgressIndicator()),
+            const SizedBox(height: 8),
+            Center(
+              child: Text(
+                '書き出し処理中です(マーカーを図面に焼き込んでいます)…',
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+              ),
+            ),
           ],
           const SizedBox(height: 24),
           Card(
@@ -122,7 +138,8 @@ class _ExportScreenState extends State<ExportScreen> {
                   Expanded(
                     child: Text(
                       '出力されるExcelファイルは、元の点検票フォーマット(セル結合・ドロップダウン付き)'
-                      'をそのまま引き継いでいます。PCで開いても各所・是正指示事項のドロップダウンが利用できます。',
+                      'をそのまま引き継いでいます。PCで開いても各所・是正指示事項のドロップダウンが利用できます。\n'
+                      '図面・写真に配置した番号・線・チェック等のマーカーは画像として焼き込んだ状態で書き出されます。',
                       style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
                     ),
                   ),

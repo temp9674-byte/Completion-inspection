@@ -1,0 +1,208 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart' show Color, Colors, Offset, Size, FontWeight;
+import 'package:pdf/pdf.dart' as pw_pdf;
+import 'package:pdf/widgets.dart' as pw;
+
+import '../models/pdf_marker.dart';
+
+/// 画像(PDFページのレンダリング結果・写真)にマーカーを焼き込み、
+/// 書き出し用のPNGバイト列を生成するサービス。
+///
+/// 画面表示(MarkerAnnotatedImage/MarkerPin)と同じ見た目になるよう、
+/// マーカーの位置(dx, dy: 0.0〜1.0の相対座標)・大きさ(size: 表示px基準)を
+/// 対象画像の実ピクセルサイズに合わせてスケーリングしながら描画する。
+class MarkerBurnService {
+  /// 画面上でのマーカー表示を基準にした想定キャンバス幅(px)。
+  /// marker.size は配置時の画面幅を基準にしたpx値のため正確な対応は取れないが、
+  /// 本アプリは主にスマートフォンでの利用を想定しているため、一般的な
+  /// スマートフォンの画面幅(論理ピクセル)を基準値として比率変換する。
+  static const double _referenceCanvasWidth = 420.0;
+
+  /// 1枚の画像(PNG/JPEG等のバイト列)にマーカー一覧を焼き込み、
+  /// PNGバイト列として返す。
+  static Future<Uint8List> burnMarkersOnImage({
+    required Uint8List imageBytes,
+    required List<PdfMarker> markers,
+  }) async {
+    final codec = await ui.instantiateImageCodec(imageBytes);
+    final frame = await codec.getNextFrame();
+    final image = frame.image;
+    final width = image.width.toDouble();
+    final height = image.height.toDouble();
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder, ui.Rect.fromLTWH(0, 0, width, height));
+
+    // 元画像を描画
+    canvas.drawImage(image, Offset.zero, ui.Paint());
+
+    // 表示px基準のマーカーサイズを、実画像の解像度に合わせて拡大縮小する係数
+    final scale = width / _referenceCanvasWidth;
+
+    for (final m in markers) {
+      _drawMarker(canvas, m, Size(width, height), scale);
+    }
+
+    final picture = recorder.endRecording();
+    final outputImage = await picture.toImage(width.round(), height.round());
+    final byteData = await outputImage.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    outputImage.dispose();
+    return byteData!.buffer.asUint8List();
+  }
+
+  static void _drawMarker(ui.Canvas canvas, PdfMarker m, Size size, double scale) {
+    final anchor = Offset(m.dx * size.width, m.dy * size.height);
+    final label = Offset(
+      (m.dx + m.labelDx) * size.width,
+      (m.dy + m.labelDy) * size.height,
+    );
+    final markerSize = m.size * scale;
+    final color = Color(m.colorValue);
+
+    switch (m.markerType) {
+      case PdfMarker.typeLine:
+        _drawLine(canvas, anchor, label, markerSize, color);
+        break;
+      case PdfMarker.typeCheckV:
+        _drawCheck(canvas, anchor, markerSize, color);
+        break;
+      case PdfMarker.typeHollowCircle:
+        _drawHollowCircle(canvas, anchor, markerSize, color);
+        break;
+      case PdfMarker.typeNumber:
+      default:
+        _drawNumber(canvas, anchor, label, markerSize, color, m);
+        break;
+    }
+  }
+
+  static void _drawLine(ui.Canvas canvas, Offset anchor, Offset label, double size, Color color) {
+    final thickness = math.max(3.0, size * 0.22);
+    final distance = (anchor - label).distance;
+    final paint = ui.Paint()
+      ..color = color
+      ..strokeWidth = thickness
+      ..strokeCap = ui.StrokeCap.round
+      ..style = ui.PaintingStyle.stroke;
+    if (distance < 1.0) {
+      final defaultLength = size * 1.7;
+      canvas.drawLine(anchor, anchor + Offset(defaultLength, 0), paint);
+    } else {
+      canvas.drawLine(anchor, label, paint);
+    }
+  }
+
+  static void _drawCheck(ui.Canvas canvas, Offset center, double size, Color color) {
+    final half = size / 2;
+    final topLeft = center - Offset(half, half);
+    final path = ui.Path()
+      ..moveTo(topLeft.dx + size * 0.12, topLeft.dy + size * 0.52)
+      ..lineTo(topLeft.dx + size * 0.42, topLeft.dy + size * 0.82)
+      ..lineTo(topLeft.dx + size * 0.90, topLeft.dy + size * 0.20);
+
+    final strokeWidth = math.max(3.0, size * 0.18);
+    final haloPaint = ui.Paint()
+      ..color = Colors.white
+      ..strokeWidth = strokeWidth + 2.5
+      ..strokeCap = ui.StrokeCap.round
+      ..strokeJoin = ui.StrokeJoin.round
+      ..style = ui.PaintingStyle.stroke;
+    canvas.drawPath(path, haloPaint);
+
+    final paint = ui.Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..strokeCap = ui.StrokeCap.round
+      ..strokeJoin = ui.StrokeJoin.round
+      ..style = ui.PaintingStyle.stroke;
+    canvas.drawPath(path, paint);
+  }
+
+  static void _drawHollowCircle(ui.Canvas canvas, Offset center, double size, Color color) {
+    final borderWidth = math.max(3.0, size * 0.16);
+    final paint = ui.Paint()
+      ..color = color
+      ..strokeWidth = borderWidth
+      ..style = ui.PaintingStyle.stroke;
+    canvas.drawCircle(center, size / 2 - borderWidth / 2, paint);
+  }
+
+  static void _drawNumber(
+    ui.Canvas canvas,
+    Offset anchor,
+    Offset label,
+    double size,
+    Color color,
+    PdfMarker m,
+  ) {
+    final distance = (anchor - label).distance;
+    // アンカーとラベルがずれている場合は引き出し線を描く
+    if (distance >= 1.0) {
+      final linePaint = ui.Paint()
+        ..color = color.withValues(alpha: 0.85)
+        ..strokeWidth = 2.0
+        ..style = ui.PaintingStyle.stroke;
+      canvas.drawLine(anchor, label, linePaint);
+      canvas.drawCircle(anchor, 2.5, ui.Paint()..color = color);
+    }
+
+    final isSquare = m.shape == PdfMarker.shapeSquare;
+    final fillPaint = ui.Paint()..color = color;
+    final borderPaint = ui.Paint()
+      ..color = Colors.white
+      ..strokeWidth = 2.0
+      ..style = ui.PaintingStyle.stroke;
+
+    if (isSquare) {
+      final rect = ui.Rect.fromCenter(center: label, width: size, height: size);
+      final rrect = ui.RRect.fromRectAndRadius(rect, ui.Radius.circular(size * 0.2));
+      canvas.drawRRect(rrect, fillPaint);
+      canvas.drawRRect(rrect, borderPaint);
+    } else {
+      canvas.drawCircle(label, size / 2, fillPaint);
+      canvas.drawCircle(label, size / 2 - 1.0, borderPaint);
+    }
+
+    final fontSize = math.max(8.0, size * 0.46);
+    final paragraphBuilder = ui.ParagraphBuilder(
+      ui.ParagraphStyle(
+        textAlign: ui.TextAlign.center,
+        fontWeight: FontWeight.bold,
+        fontSize: fontSize,
+      ),
+    )
+      ..pushStyle(ui.TextStyle(color: Colors.white))
+      ..addText('${m.number}');
+    final paragraph = paragraphBuilder.build()
+      ..layout(const ui.ParagraphConstraints(width: 200));
+    final textOffset = Offset(
+      label.dx - paragraph.longestLine / 2,
+      label.dy - paragraph.height / 2,
+    );
+    canvas.drawParagraph(paragraph, textOffset);
+  }
+
+  /// 複数ページ分のPNGバイト列を1つのPDFファイルにまとめる。
+  /// (元のPDFの文字情報等は失われるが、マーカーを焼き込んだ見た目をそのまま
+  /// 1ページ1画像として保持できる)
+  static Future<Uint8List> buildPdfFromImages(List<Uint8List> pageImages) async {
+    final doc = pw.Document();
+    for (final pngBytes in pageImages) {
+      final image = pw.MemoryImage(pngBytes);
+      doc.addPage(
+        pw.Page(
+          pageFormat: pw_pdf.PdfPageFormat(
+            image.width!.toDouble(),
+            image.height!.toDouble(),
+            marginAll: 0,
+          ),
+          build: (context) => pw.Image(image, fit: pw.BoxFit.fill),
+        ),
+      );
+    }
+    return doc.save();
+  }
+}

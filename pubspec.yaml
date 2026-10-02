@@ -65,6 +65,9 @@ dependencies:
   archive: 3.6.1
   xml: 6.6.1
 
+  # マーカー付き図面(PDF)の再生成用
+  pdf: 3.11.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
