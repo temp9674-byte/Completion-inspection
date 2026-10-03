@@ -1,7 +1,18 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart' show Color, Colors, Offset, Size, FontWeight;
+import 'package:flutter/material.dart'
+    show
+        Color,
+        Colors,
+        Offset,
+        Size,
+        FontWeight,
+        TextPainter,
+        TextSpan,
+        TextStyle,
+        TextDirection,
+        TextAlign;
 import 'package:pdf/pdf.dart' as pw_pdf;
 import 'package:pdf/widgets.dart' as pw;
 
@@ -151,9 +162,13 @@ class MarkerBurnService {
 
     final isSquare = m.shape == PdfMarker.shapeSquare;
     final fillPaint = ui.Paint()..color = color;
+    // 縁取りの太さは円・四角のサイズに応じて拡大縮小する(画面表示のMarkerPin
+    // は固定2.0pxのBorder.allだが、書き出し画像は解像度が大きく異なるため
+    // 固定幅だと高解像度画像では見えなくなってしまう)。
+    final borderWidth = math.max(2.0, size * 0.08);
     final borderPaint = ui.Paint()
       ..color = Colors.white
-      ..strokeWidth = 2.0
+      ..strokeWidth = borderWidth
       ..style = ui.PaintingStyle.stroke;
 
     if (isSquare) {
@@ -163,26 +178,32 @@ class MarkerBurnService {
       canvas.drawRRect(rrect, borderPaint);
     } else {
       canvas.drawCircle(label, size / 2, fillPaint);
-      canvas.drawCircle(label, size / 2 - 1.0, borderPaint);
+      canvas.drawCircle(label, size / 2 - borderWidth / 2, borderPaint);
     }
 
     final fontSize = math.max(8.0, size * 0.46);
-    final paragraphBuilder = ui.ParagraphBuilder(
-      ui.ParagraphStyle(
-        textAlign: ui.TextAlign.center,
-        fontWeight: FontWeight.bold,
-        fontSize: fontSize,
+    // dart:ui の ParagraphBuilder を直接使うと、画面に一度も表示されない
+    // オフスクリーン描画(書き出し処理)ではフォントの読み込みタイミングの
+    // 都合で文字が描画されず、円だけが塗りつぶされてしまう場合がある。
+    // 画面表示(MarkerPin)と同じ Flutter の TextPainter を使うことで、
+    // 確実にフォントを解決してから描画する。
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: '${m.number}',
+        style: TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.bold,
+          fontSize: fontSize,
+        ),
       ),
-    )
-      ..pushStyle(ui.TextStyle(color: Colors.white))
-      ..addText('${m.number}');
-    final paragraph = paragraphBuilder.build()
-      ..layout(const ui.ParagraphConstraints(width: 200));
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout();
     final textOffset = Offset(
-      label.dx - paragraph.longestLine / 2,
-      label.dy - paragraph.height / 2,
+      label.dx - textPainter.width / 2,
+      label.dy - textPainter.height / 2,
     );
-    canvas.drawParagraph(paragraph, textOffset);
+    textPainter.paint(canvas, textOffset);
   }
 
   /// 複数ページ分のPNGバイト列を1つのPDFファイルにまとめる。
