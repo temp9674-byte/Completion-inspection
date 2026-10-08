@@ -7,6 +7,7 @@ import '../providers/project_provider.dart';
 import '../models/drawing_pdf.dart';
 import '../models/pdf_marker.dart';
 import '../widgets/marker_annotated_image.dart';
+import '../widgets/meter_info_overlay.dart';
 
 /// 図面PDF・写真の複数読み込み・一覧・プレビュー画面
 class DrawingsScreen extends StatelessWidget {
@@ -191,6 +192,99 @@ class DrawingsScreen extends StatelessWidget {
                 );
               },
             ),
+    );
+  }
+}
+
+/// AppBarに表示する「水道・電気メーター№の表示位置」設定ボタン。
+/// - 未設定: タップで配置モードに入る(タップ地点に以後メーター情報を自動表示)
+/// - 設定済み: アイコンの見た目を変え、タップで配置モードのON/OFF、
+///   長押しで設定解除ができる。
+class MeterPositionMenuButton extends StatelessWidget {
+  final bool hasPosition;
+  final bool placementMode;
+  final VoidCallback onTogglePlacement;
+  final VoidCallback onClear;
+
+  const MeterPositionMenuButton({
+    super.key,
+    required this.hasPosition,
+    required this.placementMode,
+    required this.onTogglePlacement,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      icon: Icon(
+        hasPosition ? Icons.speed : Icons.speed_outlined,
+        color: placementMode ? const Color(0xFFE53935) : null,
+      ),
+      tooltip: '水道・電気メーター№の表示位置',
+      onSelected: (value) {
+        if (value == 'toggle') onTogglePlacement();
+        if (value == 'clear') onClear();
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: 'toggle',
+          child: Row(
+            children: [
+              Icon(
+                placementMode ? Icons.close : Icons.push_pin_outlined,
+                size: 18,
+                color: const Color(0xFF1565C0),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                placementMode
+                    ? '配置モードを終了'
+                    : hasPosition
+                        ? 'メーター№の位置を変更'
+                        : 'メーター№の表示位置を設定',
+              ),
+            ],
+          ),
+        ),
+        if (hasPosition)
+          const PopupMenuItem(
+            value: 'clear',
+            child: Row(
+              children: [
+                Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                SizedBox(width: 10),
+                Text('表示設定を解除'),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// メーター位置配置モード中に表示する案内バー(MarkerModeBarの代わりに表示)
+class MeterPlacementHintBar extends StatelessWidget {
+  const MeterPlacementHintBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFFFEBEE),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          const Icon(Icons.push_pin, color: Color(0xFFE53935), size: 18),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              '図面をタップした位置に、水道メーター№・電気メーター№を表示します',
+              style: TextStyle(fontSize: 12, color: Color(0xFFB71C1C)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -448,6 +542,7 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
   bool _loading = true;
   String? _error;
   bool _markerMode = true; // true: タップでマーカー追加 / false: 表示のみ(拡大縮小優先)
+  bool _meterPlacementMode = false; // true: タップで水道・電気メーター情報の位置を指定する
   final MarkerDraftSettings _draft = MarkerDraftSettings();
 
   final Map<int, PdfPageImage> _renderedPages = {};
@@ -591,6 +686,22 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
     }
   }
 
+  Future<void> _onSetMeterInfoPosition(double dx, double dy) async {
+    final provider = context.read<ProjectProvider>();
+    await provider.setMeterInfoPosition(
+      widget.pdf.id,
+      pageNumber: _pageIndex,
+      dx: dx,
+      dy: dy,
+    );
+    if (_meterPlacementMode && mounted) {
+      setState(() => _meterPlacementMode = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('水道・電気メーター№の表示位置を設定しました')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProjectProvider>();
@@ -599,6 +710,26 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.pdf.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          MeterPositionMenuButton(
+            hasPosition: widget.pdf.hasMeterInfoPosition,
+            placementMode: _meterPlacementMode,
+            onTogglePlacement: () {
+              setState(() {
+                _meterPlacementMode = !_meterPlacementMode;
+                if (_meterPlacementMode) _markerMode = false;
+              });
+            },
+            onClear: () async {
+              await provider.clearMeterInfoPosition(widget.pdf.id);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('メーター№の表示設定を解除しました')),
+                );
+              }
+            },
+          ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -611,12 +742,15 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
                 )
               : Column(
                   children: [
-                    MarkerModeBar(
-                      settings: _draft,
-                      markerMode: _markerMode,
-                      onToggleMarkerMode: () => setState(() => _markerMode = !_markerMode),
-                      onChanged: () => setState(() {}),
-                    ),
+                    if (_meterPlacementMode)
+                      const MeterPlacementHintBar()
+                    else
+                      MarkerModeBar(
+                        settings: _draft,
+                        markerMode: _markerMode,
+                        onToggleMarkerMode: () => setState(() => _markerMode = !_markerMode),
+                        onChanged: () => setState(() {}),
+                      ),
                     Expanded(
                       child: _buildPageView(provider),
                     ),
@@ -659,6 +793,10 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
     final imgH = (pageImage.height ?? 1).toDouble();
     final aspect = imgW / imgH;
 
+    final cover = provider.current.cover;
+    final showMeterInfoHere =
+        widget.pdf.hasMeterInfoPosition && widget.pdf.meterInfoPage == _pageIndex;
+
     return MarkerAnnotatedImage(
       imageBytes: pageImage.bytes,
       aspectRatio: aspect,
@@ -668,6 +806,16 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
       onTapMarker: _onTapMarker,
       onUpdateAnchor: (m, dx, dy) => provider.updateMarkerAnchorPosition(m.id, dx, dy),
       onUpdateLabelOffset: (m, dx, dy) => provider.updateMarkerLabelOffset(m.id, dx, dy),
+      meterInfoPlacementMode: _meterPlacementMode,
+      onSetMeterInfoPosition: _onSetMeterInfoPosition,
+      meterInfoBuilder: showMeterInfoHere
+          ? () => MeterInfoBox(
+                waterMeterNo: cover.waterMeterNo,
+                electricMeterNo: cover.electricMeterNo,
+              )
+          : null,
+      meterInfoDx: showMeterInfoHere ? widget.pdf.meterInfoDx : null,
+      meterInfoDy: showMeterInfoHere ? widget.pdf.meterInfoDy : null,
     );
   }
 }
@@ -686,6 +834,7 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
   bool _markerMode = true;
   double _aspectRatio = 1.0;
   bool _sizeResolved = false;
+  bool _meterPlacementMode = false;
   final MarkerDraftSettings _draft = MarkerDraftSettings();
 
   @override
@@ -781,6 +930,22 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
     }
   }
 
+  Future<void> _onSetMeterInfoPosition(double dx, double dy) async {
+    final provider = context.read<ProjectProvider>();
+    await provider.setMeterInfoPosition(
+      widget.drawing.id,
+      pageNumber: 1,
+      dx: dx,
+      dy: dy,
+    );
+    if (_meterPlacementMode && mounted) {
+      setState(() => _meterPlacementMode = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('水道・電気メーター№の表示位置を設定しました')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProjectProvider>();
@@ -788,21 +953,46 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
         .markersForPdf(widget.drawing.id)
         .where((m) => m.pageNumber == 1)
         .toList();
+    final cover = provider.current.cover;
+    final showMeterInfoHere = widget.drawing.hasMeterInfoPosition;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.drawing.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          MeterPositionMenuButton(
+            hasPosition: widget.drawing.hasMeterInfoPosition,
+            placementMode: _meterPlacementMode,
+            onTogglePlacement: () {
+              setState(() {
+                _meterPlacementMode = !_meterPlacementMode;
+                if (_meterPlacementMode) _markerMode = false;
+              });
+            },
+            onClear: () async {
+              await provider.clearMeterInfoPosition(widget.drawing.id);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('メーター№の表示設定を解除しました')),
+                );
+              }
+            },
+          ),
+        ],
       ),
       body: !_sizeResolved
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                MarkerModeBar(
-                  settings: _draft,
-                  markerMode: _markerMode,
-                  onToggleMarkerMode: () => setState(() => _markerMode = !_markerMode),
-                  onChanged: () => setState(() {}),
-                ),
+                if (_meterPlacementMode)
+                  const MeterPlacementHintBar()
+                else
+                  MarkerModeBar(
+                    settings: _draft,
+                    markerMode: _markerMode,
+                    onToggleMarkerMode: () => setState(() => _markerMode = !_markerMode),
+                    onChanged: () => setState(() {}),
+                  ),
                 Expanded(
                   child: MarkerAnnotatedImage(
                     imageBytes: widget.drawing.bytes,
@@ -815,6 +1005,16 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
                         provider.updateMarkerAnchorPosition(m.id, dx, dy),
                     onUpdateLabelOffset: (m, dx, dy) =>
                         provider.updateMarkerLabelOffset(m.id, dx, dy),
+                    meterInfoPlacementMode: _meterPlacementMode,
+                    onSetMeterInfoPosition: _onSetMeterInfoPosition,
+                    meterInfoBuilder: showMeterInfoHere
+                        ? () => MeterInfoBox(
+                              waterMeterNo: cover.waterMeterNo,
+                              electricMeterNo: cover.electricMeterNo,
+                            )
+                        : null,
+                    meterInfoDx: showMeterInfoHere ? widget.drawing.meterInfoDx : null,
+                    meterInfoDy: showMeterInfoHere ? widget.drawing.meterInfoDy : null,
                   ),
                 ),
               ],

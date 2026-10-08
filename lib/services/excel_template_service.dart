@@ -65,6 +65,9 @@ class ExcelTemplateService {
     setCellText('J51', cover.inspectionTime);
     setCellText('I47', cover.qualityDept);
     setCellText('M50', cover.inspector);
+    // 電気メータ№(F46「電気メータ№」の値セル)・水道メータ№(F47「水道メータ№」の値セル)
+    setCellText('G46', cover.electricMeterNo);
+    setCellText('G47', cover.waterMeterNo);
 
     final newXmlString = document.toXmlString();
     final newContentBytes = Uint8List.fromList(utf8.encode(newXmlString));

@@ -17,13 +17,29 @@ class DrawingPdf extends HiveObject {
   DateTime addedAt;
   String mimeType; // 例: 'application/pdf', 'image/jpeg', 'image/png'
 
+  // ---- 水道・電気メーター№の自動表示位置 ----
+  // 配置図面上の1箇所(ページ・相対座標)に、表紙情報で入力した
+  // 「水道メーター№」(上段)「電気メーター№」(下段)をまとめて自動表示する。
+  // 位置は該当ページの幅・高さに対する相対座標(0.0〜1.0)。
+  // meterInfoPage が null の場合は未設定(表示しない)。
+  int? meterInfoPage; // メーター情報を表示するページ番号(1始まり)
+  double? meterInfoDx;
+  double? meterInfoDy;
+
   DrawingPdf({
     required this.id,
     required this.fileName,
     required this.bytes,
     required this.addedAt,
     this.mimeType = 'application/pdf',
+    this.meterInfoPage,
+    this.meterInfoDx,
+    this.meterInfoDy,
   });
+
+  /// メーター情報(水道・電気メーター№)の表示位置が設定済みか
+  bool get hasMeterInfoPosition =>
+      meterInfoPage != null && meterInfoDx != null && meterInfoDy != null;
 
   /// 写真(画像ファイル)として追加されたものかどうか
   bool get isImage => mimeType.startsWith('image/');
@@ -65,13 +81,17 @@ class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
       addedAt: fields[3] as DateTime,
       // 旧データ(mimeTypeフィールドが存在しない)はすべてPDFとして扱う
       mimeType: fields[4] as String? ?? 'application/pdf',
+      // 以下は追加フィールド。旧データ(フィールドが存在しない)はnull(未設定)になる。
+      meterInfoPage: fields[5] as int?,
+      meterInfoDx: fields[6] as double?,
+      meterInfoDy: fields[7] as double?,
     );
   }
 
   @override
   void write(BinaryWriter writer, DrawingPdf obj) {
     writer
-      ..writeByte(5)
+      ..writeByte(8)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -81,6 +101,12 @@ class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
       ..writeByte(3)
       ..write(obj.addedAt)
       ..writeByte(4)
-      ..write(obj.mimeType);
+      ..write(obj.mimeType)
+      ..writeByte(5)
+      ..write(obj.meterInfoPage)
+      ..writeByte(6)
+      ..write(obj.meterInfoDx)
+      ..writeByte(7)
+      ..write(obj.meterInfoDy);
   }
 }

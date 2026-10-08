@@ -94,6 +94,7 @@ class _ExportScreenState extends State<ExportScreen> {
                       final exportable = await DrawingExportBuilder.buildAll(
                         pdfs,
                         provider.markersForPdf,
+                        cover: project.cover,
                       );
                       await ExportService.shareXlsxWithPdfs(project, exportable);
                     }),
@@ -108,6 +109,7 @@ class _ExportScreenState extends State<ExportScreen> {
                       final exportable = await DrawingExportBuilder.buildAll(
                         pdfs,
                         provider.markersForPdf,
+                        cover: project.cover,
                       );
                       await ExportService.shareDrawingsOnly(project, exportable);
                     }),

@@ -171,6 +171,35 @@ class ProjectProvider extends ChangeNotifier {
     return result.skippedTooLarge;
   }
 
+  /// 指定した図面の「メーター情報(水道№・電気№)」自動表示位置を設定する
+  /// (相対座標 0.0〜1.0)。表紙情報で入力した値が、このページ・位置に
+  /// 「水道メーター№」(上段)「電気メーター№」(下段)として自動表示される。
+  Future<void> setMeterInfoPosition(
+    String pdfId, {
+    required int pageNumber,
+    required double dx,
+    required double dy,
+  }) async {
+    final drawing = StorageService.drawingsBox.get(pdfId);
+    if (drawing == null) return;
+    drawing.meterInfoPage = pageNumber;
+    drawing.meterInfoDx = dx.clamp(0.0, 1.0);
+    drawing.meterInfoDy = dy.clamp(0.0, 1.0);
+    await drawing.save();
+    notifyListeners();
+  }
+
+  /// メーター情報の表示位置設定を解除する
+  Future<void> clearMeterInfoPosition(String pdfId) async {
+    final drawing = StorageService.drawingsBox.get(pdfId);
+    if (drawing == null) return;
+    drawing.meterInfoPage = null;
+    drawing.meterInfoDx = null;
+    drawing.meterInfoDy = null;
+    await drawing.save();
+    notifyListeners();
+  }
+
   Future<void> removePdf(String id) async {
     // バイト列はHiveボックス内に保存されているため、ファイル削除操作は不要。
     // ボックスからエントリを削除するだけでよい。

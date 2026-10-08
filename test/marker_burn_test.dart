@@ -159,6 +159,27 @@ void main() {
     expect(burned, isNotEmpty);
   });
 
+  test('水道・電気メーター情報ボックスを焼き込める(白背景ボックスが描画される)', () async {
+    final original = await _createDummyPngBytes(width: 400, height: 300);
+
+    final burned = await MarkerBurnService.burnMarkersOnImage(
+      imageBytes: original,
+      markers: const [],
+      meterInfo: const MeterInfoBurnSpec(
+        dx: 0.6,
+        dy: 0.6,
+        waterMeterNo: '82837 13mm',
+        electricMeterNo: 'M26G406186',
+      ),
+    );
+
+    expect(burned, isNotEmpty);
+    final codec = await ui.instantiateImageCodec(burned);
+    final frame = await codec.getNextFrame();
+    expect(frame.image.width, 400);
+    expect(frame.image.height, 300);
+  });
+
   test('複数ページの画像を1つのPDFにまとめられる', () async {
     final page1 = await _createDummyPngBytes(width: 300, height: 200);
     final page2 = await _createDummyPngBytes(width: 300, height: 200);

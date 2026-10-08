@@ -33,9 +33,14 @@ class MarkerBurnService {
 
   /// 1枚の画像(PNG/JPEG等のバイト列)にマーカー一覧を焼き込み、
   /// PNGバイト列として返す。
+  ///
+  /// [meterInfo] が非nullの場合、指定した相対位置(dx, dy)に
+  /// 「水道メーター№」(上段)「電気メーター№」(下段)の情報ボックスも
+  /// 焼き込む(画面表示のMeterInfoBoxと同じ見た目になるようにする)。
   static Future<Uint8List> burnMarkersOnImage({
     required Uint8List imageBytes,
     required List<PdfMarker> markers,
+    MeterInfoBurnSpec? meterInfo,
   }) async {
     final codec = await ui.instantiateImageCodec(imageBytes);
     final frame = await codec.getNextFrame();
@@ -54,6 +59,10 @@ class MarkerBurnService {
 
     for (final m in markers) {
       _drawMarker(canvas, m, Size(width, height), scale);
+    }
+
+    if (meterInfo != null) {
+      _drawMeterInfo(canvas, meterInfo, Size(width, height), scale);
     }
 
     final picture = recorder.endRecording();
@@ -206,6 +215,62 @@ class MarkerBurnService {
     textPainter.paint(canvas, textOffset);
   }
 
+  /// 水道・電気メーター№情報ボックスを焼き込む(MeterInfoBoxウィジェットと
+  /// 同等の見た目: 白背景・赤枠・2行テキスト「水道メータ№ xxx」「電気メータ№ xxx」)。
+  /// [spec.dx, spec.dy] は画像幅・高さに対する相対座標(ボックスの左上基準)。
+  static void _drawMeterInfo(
+    ui.Canvas canvas,
+    MeterInfoBurnSpec spec,
+    Size size,
+    double scale,
+  ) {
+    final fontSize = 11.0 * scale;
+    final padH = 8.0 * scale;
+    final padV = 5.0 * scale;
+    final lineGap = 2.0 * scale;
+
+    final waterText = '水道メータ№ ${spec.waterMeterNo}';
+    final electricText = '電気メータ№ ${spec.electricMeterNo}';
+    final textStyle = TextStyle(
+      color: Colors.black87,
+      fontWeight: FontWeight.bold,
+      fontSize: fontSize,
+    );
+
+    TextPainter buildPainter(String text) => TextPainter(
+          text: TextSpan(text: text, style: textStyle),
+          textAlign: TextAlign.left,
+          textDirection: TextDirection.ltr,
+        )..layout();
+
+    final waterPainter = buildPainter(waterText);
+    final electricPainter = buildPainter(electricText);
+
+    final contentWidth = math.max(waterPainter.width, electricPainter.width);
+    final contentHeight = waterPainter.height + lineGap + electricPainter.height;
+    final boxWidth = contentWidth + padH * 2;
+    final boxHeight = contentHeight + padV * 2;
+
+    final origin = Offset(spec.dx * size.width, spec.dy * size.height);
+    final rect = ui.Rect.fromLTWH(origin.dx, origin.dy, boxWidth, boxHeight);
+    final rrect = ui.RRect.fromRectAndRadius(rect, ui.Radius.circular(4 * scale));
+
+    canvas.drawRRect(rrect, ui.Paint()..color = const Color(0xEBFFFFFF));
+    canvas.drawRRect(
+      rrect,
+      ui.Paint()
+        ..color = const Color(0xFFE53935)
+        ..strokeWidth = 1.5 * scale
+        ..style = ui.PaintingStyle.stroke,
+    );
+
+    waterPainter.paint(canvas, Offset(origin.dx + padH, origin.dy + padV));
+    electricPainter.paint(
+      canvas,
+      Offset(origin.dx + padH, origin.dy + padV + waterPainter.height + lineGap),
+    );
+  }
+
   /// 複数ページ分のPNGバイト列を1つのPDFファイルにまとめる。
   /// (元のPDFの文字情報等は失われるが、マーカーを焼き込んだ見た目をそのまま
   /// 1ページ1画像として保持できる)
@@ -226,4 +291,20 @@ class MarkerBurnService {
     }
     return doc.save();
   }
+}
+
+/// 水道・電気メーター№情報ボックスを書き出し画像に焼き込むための指定値。
+/// [dx], [dy] はページ画像の幅・高さに対する相対座標(ボックス左上基準)。
+class MeterInfoBurnSpec {
+  final double dx;
+  final double dy;
+  final String waterMeterNo;
+  final String electricMeterNo;
+
+  const MeterInfoBurnSpec({
+    required this.dx,
+    required this.dy,
+    required this.waterMeterNo,
+    required this.electricMeterNo,
+  });
 }

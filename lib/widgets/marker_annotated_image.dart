@@ -45,6 +45,16 @@ class MarkerAnnotatedImage extends StatefulWidget {
   final void Function(PdfMarker marker, double dx, double dy) onUpdateAnchor;
   final void Function(PdfMarker marker, double labelDx, double labelDy) onUpdateLabelOffset;
 
+  // ---- 水道・電気メーター№情報ボックス(オプション) ----
+  // meterInfoBuilder が非nullの場合、meterInfoDx/Dy の位置に表示する。
+  // meterInfoPlacementMode が true の間は、タップで位置を指定できる
+  // (この間は通常のマーカー配置は行わない)。
+  final Widget Function()? meterInfoBuilder;
+  final double? meterInfoDx;
+  final double? meterInfoDy;
+  final bool meterInfoPlacementMode;
+  final void Function(double dx, double dy)? onSetMeterInfoPosition;
+
   const MarkerAnnotatedImage({
     super.key,
     required this.imageBytes,
@@ -55,6 +65,11 @@ class MarkerAnnotatedImage extends StatefulWidget {
     required this.onTapMarker,
     required this.onUpdateAnchor,
     required this.onUpdateLabelOffset,
+    this.meterInfoBuilder,
+    this.meterInfoDx,
+    this.meterInfoDy,
+    this.meterInfoPlacementMode = false,
+    this.onSetMeterInfoPosition,
   });
 
   @override
@@ -69,14 +84,20 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
   bool _draggingIsAnchor = false; // true: アンカー(タップ位置)をドラッグ中 / false: ラベルをドラッグ中
   Offset _dragPixelDelta = Offset.zero;
 
+  // メーター情報ボックスのドラッグ移動用の状態
+  bool _draggingMeterInfo = false;
+  Offset _meterInfoDragDelta = Offset.zero;
+
   @override
   Widget build(BuildContext context) {
+    final meterInfoActive =
+        widget.meterInfoBuilder != null && widget.meterInfoDx != null && widget.meterInfoDy != null;
     return InteractiveViewer(
       minScale: 1.0,
       maxScale: 4.0,
-      // マーカー(アンカーやラベル)をドラッグしている間は、画像全体の
-      // パン操作と競合しないように一時的に無効化する。
-      panEnabled: _draggingMarkerId == null,
+      // マーカー(アンカーやラベル)・メーター情報ボックスをドラッグしている間は、
+      // 画像全体のパン操作と競合しないように一時的に無効化する。
+      panEnabled: _draggingMarkerId == null && !_draggingMeterInfo,
       child: Center(
         child: AspectRatio(
           aspectRatio: widget.aspectRatio,
@@ -85,13 +106,19 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
               final size = constraints.biggest;
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTapUp: widget.markerMode
+                onTapUp: widget.meterInfoPlacementMode
                     ? (details) {
                         final dx = (details.localPosition.dx / size.width).clamp(0.0, 1.0);
                         final dy = (details.localPosition.dy / size.height).clamp(0.0, 1.0);
-                        widget.onTapAddMarker(dx, dy);
+                        widget.onSetMeterInfoPosition?.call(dx, dy);
                       }
-                    : null,
+                    : widget.markerMode
+                        ? (details) {
+                            final dx = (details.localPosition.dx / size.width).clamp(0.0, 1.0);
+                            final dy = (details.localPosition.dy / size.height).clamp(0.0, 1.0);
+                            widget.onTapAddMarker(dx, dy);
+                          }
+                        : null,
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -116,6 +143,8 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
                       ),
                     ),
                     for (final m in widget.markers) ..._buildMarkerWidgets(m, size),
+                    if (meterInfoActive)
+                      ..._buildMeterInfoWidget(size),
                   ],
                 ),
               );
@@ -124,6 +153,48 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
         ),
       ),
     );
+  }
+
+  /// 水道・電気メーター情報ボックスの表示ウィジェット。
+  /// 設定済みの位置にドラッグ可能な状態で表示する
+  /// (配置モード中でなくても、常に既存の位置はドラッグで微調整できる)。
+  List<Widget> _buildMeterInfoWidget(Size size) {
+    Offset pixel = Offset(widget.meterInfoDx! * size.width, widget.meterInfoDy! * size.height);
+    if (_draggingMeterInfo) {
+      pixel += _meterInfoDragDelta;
+    }
+    return [
+      Positioned(
+        left: pixel.dx,
+        top: pixel.dy,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (_) {
+            setState(() {
+              _draggingMeterInfo = true;
+              _meterInfoDragDelta = Offset.zero;
+            });
+          },
+          onPanUpdate: (details) {
+            setState(() => _meterInfoDragDelta += details.delta);
+          },
+          onPanEnd: (_) => _finishMeterInfoDrag(size),
+          child: widget.meterInfoBuilder!(),
+        ),
+      ),
+    ];
+  }
+
+  void _finishMeterInfoDrag(Size size) {
+    final delta = _meterInfoDragDelta;
+    setState(() {
+      _draggingMeterInfo = false;
+      _meterInfoDragDelta = Offset.zero;
+    });
+    if (delta == Offset.zero) return;
+    final newDx = (widget.meterInfoDx! + delta.dx / size.width).clamp(0.0, 1.0);
+    final newDy = (widget.meterInfoDy! + delta.dy / size.height).clamp(0.0, 1.0);
+    widget.onSetMeterInfoPosition?.call(newDx, newDy);
   }
 
   /// 1つのマーカーに対する描画ウィジェットを生成する。

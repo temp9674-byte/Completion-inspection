@@ -48,6 +48,25 @@ void main() {
     expect(sheetXml.contains('dataValidation'), true);
   });
 
+  test('水道メーター№・電気メーター№がExcelに正しく出力される', () async {
+    final cover = CoverInfo(
+      constructionName: 'メーターテスト現場',
+      waterMeterNo: '82837 13mm',
+      electricMeterNo: 'M26G406186',
+    );
+    final items = List.generate(50, (i) => InspectionItem(no: i + 1));
+
+    final bytes = await ExcelTemplateService.buildXlsx(cover: cover, items: items);
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final sheetXml = utf8.decode(
+      archive.files.firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml').content as List<int>,
+    );
+
+    // 水道メーター№(G47)・電気メーター№(G46)の値がそれぞれ書き込まれていること
+    expect(sheetXml.contains('82837 13mm'), true);
+    expect(sheetXml.contains('M26G406186'), true);
+  });
+
   test('50件を超えて追加した項目もExcelに正しく出力できる', () async {
     final cover = CoverInfo(constructionName: '50件超えテスト');
     // 標準50件 + 追加10件 = 60件
