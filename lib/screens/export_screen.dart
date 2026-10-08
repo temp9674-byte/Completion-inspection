@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/project_provider.dart';
 import '../services/drawing_export_builder.dart';
 import '../services/export_service.dart';
+import 'manual_screen.dart';
 
 /// Excel書き出し・共有画面
 class ExportScreen extends StatefulWidget {
@@ -38,7 +39,18 @@ class _ExportScreenState extends State<ExportScreen> {
     final filledCount = project.items.where((e) => e.place.isNotEmpty).length;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('書き出し')),
+      appBar: AppBar(
+        title: const Text('書き出し'),
+        actions: [
+          IconButton(
+            tooltip: '使い方マニュアル',
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ManualScreen()),
+            ),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

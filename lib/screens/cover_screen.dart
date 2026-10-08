@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/project_provider.dart';
 import 'home_shell.dart';
+import 'manual_screen.dart';
 
 /// 表紙情報編集画面(工事名・工事番号・検査日など)
 class CoverScreen extends StatelessWidget {
@@ -16,6 +17,13 @@ class CoverScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('表紙情報'),
         actions: [
+          IconButton(
+            tooltip: '使い方マニュアル',
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ManualScreen()),
+            ),
+          ),
           IconButton(
             tooltip: '案件一覧',
             icon: const Icon(Icons.folder_open),
