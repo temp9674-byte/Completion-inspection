@@ -354,8 +354,39 @@ class _PlaceDropdown extends StatelessWidget {
       items: dropdownOptions
           .map((p) => DropdownMenuItem(value: p, child: Text(p)))
           .toList(),
-      onChanged: (value) {
+      onChanged: (value) async {
         if (value == null) return;
+        // 同じ値を選び直しただけ(誤タップでドロップダウンを開いて同じ項目を
+        // 選んだ場合など)は何もしない。これにより誤操作で内容が消えるのを防ぐ。
+        if (value == item.place) return;
+
+        // 既に是正指示事項が入力済みの状態で「各所」を別の値に変更しようとした
+        // 場合は、内容が消えてしまうことを事前に確認する。
+        if (item.note.isNotEmpty) {
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('各所の変更確認'),
+              content: Text(
+                '「各所」を「$value」に変更すると、入力済みの是正指示事項\n'
+                '「${item.note}」\n'
+                'が消去されます。変更してよろしいですか?',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('キャンセル'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('変更する'),
+                ),
+              ],
+            ),
+          );
+          if (ok != true) return;
+        }
+
         // 各所が変わったら是正指示事項は一旦リセット(新しい候補に合わせる)
         provider.updateItem(item.no, place: value, note: '');
       },
