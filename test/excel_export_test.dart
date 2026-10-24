@@ -92,7 +92,12 @@ void main() {
     );
     final extXml = utf8.decode(extSheet.content as List<int>);
     // No.51は新シートの行2(ヘッダー行の次)に書き込まれているはず
-    expect(extXml.contains('<c r="A2" t="n"><v>51</v></c>'), true);
+    // (元テンプレートのスタイル属性 s="..." は保持されるため、A2セルの
+    // タグ全体ではなく値部分のみで判定する)
+    expect(
+      RegExp(r'<c r="A2"[^>]*t="n"><v>51</v></c>').hasMatch(extXml),
+      true,
+    );
     // No.60(10件目)は新シートの行11
     expect(extXml.contains('追加項目の動作確認テキスト'), true);
 
@@ -115,6 +120,23 @@ void main() {
 
     // テンプレート側の上限(500件)を超えないことを確認
     expect(ExcelTemplateService.maxItemCount, greaterThanOrEqualTo(60));
+
+    // 追加シートが1枚目と同じ罫線・書式(mergeCells)を保持していること
+    expect(extXml.contains('mergeCell'), true);
+    // 追加シートにも表紙情報(工事名)が同じ内容で表示されていること
+    expect(extXml.contains('50件超えテスト'), true);
+    // 追加シート専用の図面(drawing)ファイルが生成され、関連付けられていること
+    final extSheetRels = archive.files.firstWhere(
+      (f) => f.name == 'xl/worksheets/_rels/sheet_ext1.xml.rels',
+      orElse: () => throw Exception('追加シートのrelsが見つかりません'),
+    );
+    final extSheetRelsXml = utf8.decode(extSheetRels.content as List<int>);
+    expect(extSheetRelsXml.contains('drawing_ext1.xml'), true);
+    final extDrawing = archive.files.firstWhere(
+      (f) => f.name == 'xl/drawings/drawing_ext1.xml',
+      orElse: () => throw Exception('追加シートの図面ファイルが見つかりません'),
+    );
+    expect((extDrawing.content as List<int>).isNotEmpty, true);
   });
 
   test('100件を超える場合は2枚以上の追加ワークシートに分割される', () async {

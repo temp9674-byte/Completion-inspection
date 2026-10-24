@@ -18,11 +18,20 @@ import '../models/inspection_item.dart';
 /// 印刷範囲(Print_Area)として設定されているため、51件目以降の項目をそのまま
 /// 書き込んでも「1ページ目の下に埋もれて印刷されない/印刷時にレイアウトが崩れる」
 /// 問題が発生していた。これを避けるため、51件目以降は50件ごとに新しい
-/// ワークシートを追加し、各シートが独立して正しく印刷できるようにしている。
+/// ワークシートを追加している。
+///
+/// 追加ワークシートは「1枚目のシートのXML構造(罫線・列幅・セル結合・図面画像・
+/// 表紙情報欄)をそのまま複製」し、No列(A列)だけ51〜100等にずらし、
+/// 各所(C列)・是正指示事項(E列)の内容を該当する項目で差し替える方式を採用する。
+/// これにより追加シートも1〜50ページ目と完全に同じ見た目(罫線・図面・表紙情報つき)
+/// になる。図面画像(drawing1.xml)も追加シートごとに複製して埋め込む。
 class ExcelTemplateService {
   static const String _templateAssetPath =
       'assets/templates/inspection_template.xlsx';
   static const String _sheetPath = 'xl/worksheets/sheet1.xml';
+  static const String _sheetRelsPath = 'xl/worksheets/_rels/sheet1.xml.rels';
+  static const String _drawingPath = 'xl/drawings/drawing1.xml';
+  static const String _drawingRelsPath = 'xl/drawings/_rels/drawing1.xml.rels';
   static const String _workbookPath = 'xl/workbook.xml';
   static const String _workbookRelsPath = 'xl/_rels/workbook.xml.rels';
   static const String _contentTypesPath = '[Content_Types].xml';
@@ -31,11 +40,13 @@ class ExcelTemplateService {
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
   /// テンプレート側で用意している点検項目行の最大数(2〜501行目 = No.1〜500)。
-  /// ドロップダウン(データ検証)とC:D結合セルはこの範囲まで用意済み。
   static const int maxItemCount = 500;
 
   /// 1枚のワークシートに収める点検項目の件数(50件を超えたら新しいシートに分割する)
   static const int itemsPerSheet = 50;
+
+  /// 1枚目シートの点検項目データ行の最終行番号(ヘッダー行1 + 項目50件 = 51行目まで)
+  static const int _lastItemRow = itemsPerSheet + 1;
 
   /// テンプレートを読み込み、cover / items の内容を反映した xlsx バイト列を返す
   static Future<Uint8List> buildXlsx({
@@ -50,72 +61,132 @@ class ExcelTemplateService {
 
     final archive = ZipDecoder().decodeBytes(bytes);
 
-    final targetFile = archive.files.firstWhere(
-      (f) => f.name == _sheetPath,
-      orElse: () => throw Exception('テンプレート内に $_sheetPath が見つかりません'),
+    final originalSheet1Xml = utf8.decode(
+      archive.files
+          .firstWhere(
+            (f) => f.name == _sheetPath,
+            orElse: () => throw Exception('テンプレート内に $_sheetPath が見つかりません'),
+          )
+          .content as List<int>,
     );
+    final originalSheetRelsXml = utf8.decode(
+      archive.files
+          .firstWhere(
+            (f) => f.name == _sheetRelsPath,
+            orElse: () => throw Exception('テンプレート内に $_sheetRelsPath が見つかりません'),
+          )
+          .content as List<int>,
+    );
+    final originalDrawingBytes = archive.files
+        .firstWhere(
+          (f) => f.name == _drawingPath,
+          orElse: () => throw Exception('テンプレート内に $_drawingPath が見つかりません'),
+        )
+        .content as List<int>;
+    final originalDrawingRelsBytes = archive.files
+        .firstWhere(
+          (f) => f.name == _drawingRelsPath,
+          orElse: () => throw Exception('テンプレート内に $_drawingRelsPath が見つかりません'),
+        )
+        .content as List<int>;
 
-    final xmlString = utf8.decode(targetFile.content as List<int>);
-    final document = XmlDocument.parse(xmlString);
-
-    // ---- セルへの書き込みヘルパー ----
-    void setCellText(String ref, String text) {
-      _setInlineStringCell(document, ref, text);
-    }
-
-    // 点検項目(2〜51行目 = No.1〜50)。1枚目のシートには最初の50件のみ書き込む。
+    // ---- 1枚目のシート(表紙 + No.1〜50)を生成 ----
+    final document = XmlDocument.parse(originalSheet1Xml);
     final firstPageItems = items.where((e) => e.no <= itemsPerSheet).toList();
     for (final item in firstPageItems) {
       final row = item.no + 1; // No.1 -> row2
-      setCellText('C$row', item.place);
-      setCellText('E$row', item.note);
+      _setInlineStringCell(document, 'C$row', item.place);
+      _setInlineStringCell(document, 'E$row', item.note);
     }
+    _applyCoverInfo(document, cover);
+    final sheet1Bytes = Uint8List.fromList(utf8.encode(document.toXmlString()));
 
-    // 表紙情報
-    setCellText('K47', cover.officeName.isEmpty ? '' : '　　　　　　${cover.officeName}');
-    setCellText('G48', cover.constructionNo);
-    setCellText('J48', cover.constructionName);
-    setCellText('G50', cover.officeName);
-    setCellText('J50', cover.inspectionDate);
-    setCellText('G51', cover.constructionManager);
-    setCellText('J51', cover.inspectionTime);
-    setCellText('I47', cover.qualityDept);
-    setCellText('M50', cover.inspector);
-    // 電気メータ№(F46「電気メータ№」の値セル)・水道メータ№(F47「水道メータ№」の値セル)
-    setCellText('G46', cover.electricMeterNo);
-    setCellText('G47', cover.waterMeterNo);
+    // ---- 51件目以降: 50件ごとに追加シートを作成 ----
+    // 項目数そのものではなく「最大No.」を基準にシート数を決める(連番前提のため)。
+    final maxNo = items.isEmpty ? 0 : items.map((e) => e.no).reduce((a, b) => a > b ? a : b);
+    final totalSheetsNeeded = maxNo <= itemsPerSheet
+        ? 1
+        : (maxNo / itemsPerSheet).ceil();
+    final extraSheetCount = totalSheetsNeeded - 1;
 
-    final newXmlString = document.toXmlString();
-    final sheet1Bytes = Uint8List.fromList(utf8.encode(newXmlString));
+    final itemsByNo = {for (final it in items) it.no: it};
 
-    // 51件目以降を50件ずつのチャンクに分割し、それぞれ新しいワークシートにする
-    final extraItems = items.where((e) => e.no > itemsPerSheet).toList();
-    final extraChunks = <List<InspectionItem>>[];
-    for (var i = 0; i < extraItems.length; i += itemsPerSheet) {
-      final end =
-          (i + itemsPerSheet > extraItems.length) ? extraItems.length : i + itemsPerSheet;
-      extraChunks.add(extraItems.sublist(i, end));
-    }
-
-    // 追加シートのファイル名・シート名を決定
     final extraSheetFileNames = <String>[];
     final extraSheetNames = <String>[];
-    for (var idx = 0; idx < extraChunks.length; idx++) {
-      final chunk = extraChunks[idx];
-      extraSheetFileNames.add('xl/worksheets/sheet_ext${idx + 1}.xml');
-      extraSheetNames.add('点検項目(${chunk.first.no}~${chunk.last.no})');
+    final extraSheetBytesList = <Uint8List>[];
+    final extraSheetRelsFileNames = <String>[];
+    final extraSheetRelsBytesList = <Uint8List>[];
+    final extraDrawingFileNames = <String>[];
+    final extraDrawingBytesList = <Uint8List>[];
+    final extraDrawingRelsFileNames = <String>[];
+    final extraDrawingRelsBytesList = <Uint8List>[];
+
+    for (var k = 0; k < extraSheetCount; k++) {
+      final rangeStart = itemsPerSheet * (k + 1) + 1;
+      final rangeEnd = itemsPerSheet * (k + 2);
+
+      // 1枚目のシートと全く同じ構造(罫線・結合セル・図面画像・表紙情報欄)を
+      // 複製するため、未編集のオリジナルXML文字列から毎回新しくパースする。
+      final extraDoc = XmlDocument.parse(originalSheet1Xml);
+
+      for (var i = 0; i < itemsPerSheet; i++) {
+        final no = rangeStart + i;
+        final row = i + 2; // テンプレートのNo.1〜50と同じ行位置(2〜51行目)を再利用
+        _setNumericCellValue(extraDoc, 'A$row', no);
+        final item = itemsByNo[no];
+        _setInlineStringCell(extraDoc, 'C$row', item?.place ?? '');
+        _setInlineStringCell(extraDoc, 'E$row', item?.note ?? '');
+      }
+      // 表紙情報(工事名・検査日・メーター№等)は1枚目と同じ内容を継続表示する
+      _applyCoverInfo(extraDoc, cover);
+
+      // 51行目より下(テンプレートの未使用行52〜501)は不要なため取り除き、
+      // ファイルサイズと処理量を抑える。
+      _trimSheetRowsBeyond(extraDoc, _lastItemRow);
+      _trimMergeCellsBeyond(extraDoc, _lastItemRow);
+      _trimDataValidationRanges(extraDoc, _lastItemRow);
+      _updateDimension(extraDoc, 'A1:Q$_lastItemRow');
+
+      final sheetFileName = 'xl/worksheets/sheet_ext${k + 1}.xml';
+      final sheetRelsFileName = 'xl/worksheets/_rels/sheet_ext${k + 1}.xml.rels';
+      final drawingFileName = 'xl/drawings/drawing_ext${k + 1}.xml';
+      final drawingRelsFileName = 'xl/drawings/_rels/drawing_ext${k + 1}.xml.rels';
+
+      extraSheetFileNames.add(sheetFileName);
+      extraSheetNames.add('点検項目($rangeStart~$rangeEnd)');
+      extraSheetBytesList
+          .add(Uint8List.fromList(utf8.encode(extraDoc.toXmlString())));
+
+      // sheetのrelsは元のsheet1.xml.rels(drawingへの参照)の内容をそのまま使い、
+      // 参照先ファイル名だけこの追加シート専用のdrawingファイルに差し替える
+      extraSheetRelsFileNames.add(sheetRelsFileName);
+      extraSheetRelsBytesList.add(Uint8List.fromList(utf8.encode(
+        originalSheetRelsXml.replaceAll(
+          '/xl/drawings/drawing1.xml',
+          '/$drawingFileName',
+        ),
+      )));
+
+      // 図面画像の配置(位置・サイズ)はテンプレートと全く同じでよいため、
+      // drawing1.xml・そのrelsをバイト列のまま複製する
+      extraDrawingFileNames.add(drawingFileName);
+      extraDrawingBytesList.add(Uint8List.fromList(originalDrawingBytes));
+      extraDrawingRelsFileNames.add(drawingRelsFileName);
+      extraDrawingRelsBytesList.add(Uint8List.fromList(originalDrawingRelsBytes));
     }
 
     // rId・sheetId の採番は workbook.xml.rels 側(styles/theme等も含めた
     // 全リレーションシップを把握できる方)を基準に一括計算し、
     // workbook.xml 側のID重複(styles.xmlやtheme1.xmlのrIdとの衝突)を防ぐ。
-    final workbookRelsFile = archive.files.firstWhere(
-      (f) => f.name == _workbookRelsPath,
-      orElse: () => throw Exception('$_workbookRelsPath が見つかりません'),
+    final workbookRelsOriginal = utf8.decode(
+      archive.files
+          .firstWhere(
+            (f) => f.name == _workbookRelsPath,
+            orElse: () => throw Exception('$_workbookRelsPath が見つかりません'),
+          )
+          .content as List<int>,
     );
-    final workbookRelsOriginal = utf8.decode(workbookRelsFile.content as List<int>);
-    final ridMatches =
-        RegExp(r'[Ii]d="rId(\d+)"').allMatches(workbookRelsOriginal);
+    final ridMatches = RegExp(r'[Ii]d="rId(\d+)"').allMatches(workbookRelsOriginal);
     var maxRid = 0;
     for (final m in ridMatches) {
       final v = int.parse(m.group(1)!);
@@ -131,9 +202,7 @@ class ExcelTemplateService {
     for (final file in archive.files) {
       if (!file.isFile) continue;
       if (file.name == _sheetPath) {
-        newArchive.addFile(
-          ArchiveFile(file.name, sheet1Bytes.length, sheet1Bytes),
-        );
+        newArchive.addFile(ArchiveFile(file.name, sheet1Bytes.length, sheet1Bytes));
       } else if (file.name == _workbookPath) {
         final original = utf8.decode(file.content as List<int>);
         final modified = _buildModifiedWorkbookXml(
@@ -156,22 +225,38 @@ class ExcelTemplateService {
         final modified = _buildModifiedContentTypesXml(
           original,
           extraSheetFileNames: extraSheetFileNames,
+          extraDrawingFileNames: extraDrawingFileNames,
         );
         final b = Uint8List.fromList(utf8.encode(modified));
         newArchive.addFile(ArchiveFile(file.name, b.length, b));
       } else {
         final content = file.content as List<int>;
-        newArchive.addFile(
-          ArchiveFile(file.name, content.length, content),
-        );
+        newArchive.addFile(ArchiveFile(file.name, content.length, content));
       }
     }
 
-    // 追加のワークシートファイルをアーカイブに追加
-    for (var idx = 0; idx < extraChunks.length; idx++) {
-      final xml = _buildExtraSheetXml(extraChunks[idx]);
-      final b = Uint8List.fromList(utf8.encode(xml));
-      newArchive.addFile(ArchiveFile(extraSheetFileNames[idx], b.length, b));
+    // 追加ワークシート・そのrels・複製した図面ファイル一式をアーカイブに追加
+    for (var idx = 0; idx < extraSheetFileNames.length; idx++) {
+      newArchive.addFile(ArchiveFile(
+        extraSheetFileNames[idx],
+        extraSheetBytesList[idx].length,
+        extraSheetBytesList[idx],
+      ));
+      newArchive.addFile(ArchiveFile(
+        extraSheetRelsFileNames[idx],
+        extraSheetRelsBytesList[idx].length,
+        extraSheetRelsBytesList[idx],
+      ));
+      newArchive.addFile(ArchiveFile(
+        extraDrawingFileNames[idx],
+        extraDrawingBytesList[idx].length,
+        extraDrawingBytesList[idx],
+      ));
+      newArchive.addFile(ArchiveFile(
+        extraDrawingRelsFileNames[idx],
+        extraDrawingRelsBytesList[idx].length,
+        extraDrawingRelsBytesList[idx],
+      ));
     }
 
     final encoded = ZipEncoder().encode(newArchive);
@@ -181,20 +266,35 @@ class ExcelTemplateService {
     return Uint8List.fromList(encoded);
   }
 
-  /// XML内の指定セル(例: "C2")に文字列値をインラインストリングとして設定する
-  static void _setInlineStringCell(
-    XmlDocument document,
-    String cellRef,
-    String text,
-  ) {
-    final sheetData = document.rootElement
-        .findElements('sheetData', namespace: _ns)
-        .firstOrNull;
-    if (sheetData == null) return;
+  /// 表紙情報(工事名・検査日・メーター№等)を指定ドキュメントに書き込む。
+  /// 1枚目のシートと追加シートの両方で同じ内容を表示するために共通化している。
+  static void _applyCoverInfo(XmlDocument document, CoverInfo cover) {
+    void setCellText(String ref, String text) {
+      _setInlineStringCell(document, ref, text);
+    }
 
-    // 行番号を抽出 (例: "C123" -> 123)
+    setCellText('K47', cover.officeName.isEmpty ? '' : '　　　　　　${cover.officeName}');
+    setCellText('G48', cover.constructionNo);
+    setCellText('J48', cover.constructionName);
+    setCellText('G50', cover.officeName);
+    setCellText('J50', cover.inspectionDate);
+    setCellText('G51', cover.constructionManager);
+    setCellText('J51', cover.inspectionTime);
+    setCellText('I47', cover.qualityDept);
+    setCellText('M50', cover.inspector);
+    // 電気メータ№(F46「電気メータ№」の値セル)・水道メータ№(F47「水道メータ№」の値セル)
+    setCellText('G46', cover.electricMeterNo);
+    setCellText('G47', cover.waterMeterNo);
+  }
+
+  /// 指定セル(例: "C2")の XmlElement を探す。見つからなければ null。
+  static XmlElement? _findCell(XmlDocument document, String cellRef) {
+    final sheetData =
+        document.rootElement.findElements('sheetData', namespace: _ns).firstOrNull;
+    if (sheetData == null) return null;
+
     final rowNumMatch = RegExp(r'\d+').firstMatch(cellRef);
-    if (rowNumMatch == null) return;
+    if (rowNumMatch == null) return null;
     final rowNum = rowNumMatch.group(0);
 
     XmlElement? rowEl;
@@ -204,15 +304,21 @@ class ExcelTemplateService {
         break;
       }
     }
-    if (rowEl == null) return;
+    if (rowEl == null) return null;
 
-    XmlElement? cellEl;
     for (final c in rowEl.findElements('c', namespace: _ns)) {
-      if (c.getAttribute('r') == cellRef) {
-        cellEl = c;
-        break;
-      }
+      if (c.getAttribute('r') == cellRef) return c;
     }
+    return null;
+  }
+
+  /// XML内の指定セル(例: "C2")に文字列値をインラインストリングとして設定する
+  static void _setInlineStringCell(
+    XmlDocument document,
+    String cellRef,
+    String text,
+  ) {
+    final cellEl = _findCell(document, cellRef);
     if (cellEl == null) return;
 
     // 既存の子要素(v, is, f以外は保持しないシンプル構成なので全削除)をクリア
@@ -234,176 +340,79 @@ class ExcelTemplateService {
     cellEl.children.add(isEl);
   }
 
-  /// 51件目以降用の追加ワークシートXMLを生成する。
-  /// ヘッダー行(No/各所/是正指示事項) + chunkの件数分の行で構成されるシンプルな
-  /// シートで、1枚目のシートと同じドロップダウン(データ検証)を持たせる。
-  static String _buildExtraSheetXml(List<InspectionItem> chunk) {
-    final lastRow = chunk.length + 1; // ヘッダー行 + データ行数
-
-    final builder = XmlBuilder();
-    builder.processing('xml', 'version="1.0" encoding="UTF-8" standalone="yes"');
-    builder.element('worksheet', namespaces: {_ns: null}, nest: () {
-      builder.element('sheetPr', nest: () {
-        builder.element('pageSetUpPr', attributes: {'fitToPage': '1'});
-      });
-      builder.element('dimension', attributes: {'ref': 'A1:E$lastRow'});
-      builder.element('sheetViews', nest: () {
-        builder.element('sheetView', attributes: {'workbookViewId': '0'});
-      });
-      builder.element('sheetFormatPr', attributes: {
-        'baseColWidth': '8',
-        'defaultColWidth': '8.99609375',
-        'defaultRowHeight': '23.25',
-        'customHeight': '1',
-      });
-      builder.element('cols', nest: () {
-        builder.element('col', attributes: {
-          'width': '4.08984375',
-          'customWidth': '1',
-          'min': '1',
-          'max': '1',
-        });
-        builder.element('col', attributes: {
-          'width': '1.08984375',
-          'customWidth': '1',
-          'min': '2',
-          'max': '2',
-        });
-        builder.element('col', attributes: {
-          'width': '5.453125',
-          'customWidth': '1',
-          'min': '3',
-          'max': '4',
-        });
-        builder.element('col', attributes: {
-          'width': '113.86328125',
-          'customWidth': '1',
-          'min': '5',
-          'max': '5',
-        });
-      });
-      builder.element('sheetData', nest: () {
-        // ヘッダー行
-        builder.element('row', attributes: {
-          'r': '1',
-          'ht': '23.25',
-          'customHeight': '1',
-          'thickBot': '1',
-        }, nest: () {
-          _writeCell(builder, 'A1', text: 'No');
-          _writeCell(builder, 'B1');
-          _writeCell(builder, 'C1', text: '各所');
-          _writeCell(builder, 'D1');
-          _writeCell(builder, 'E1', text: '是正指示事項');
-        });
-        // データ行
-        for (var i = 0; i < chunk.length; i++) {
-          final item = chunk[i];
-          final row = i + 2;
-          builder.element('row', attributes: {
-            'r': '$row',
-            'ht': '23.25',
-            'customHeight': '1',
-          }, nest: () {
-            _writeCell(builder, 'A$row', number: item.no);
-            _writeCell(builder, 'B$row');
-            _writeCell(builder, 'C$row', text: item.place);
-            _writeCell(builder, 'D$row');
-            _writeCell(builder, 'E$row', text: item.note);
-          });
-        }
-      });
-      builder.element('mergeCells', attributes: {'count': '$lastRow'}, nest: () {
-        builder.element('mergeCell', attributes: {'ref': 'C1:D1'});
-        for (var i = 0; i < chunk.length; i++) {
-          final row = i + 2;
-          builder.element('mergeCell', attributes: {'ref': 'C$row:D$row'});
-        }
-      });
-      builder.element('dataValidations', attributes: {'count': '2'}, nest: () {
-        builder.element('dataValidation', attributes: {
-          'sqref': 'C2:C$lastRow',
-          'showDropDown': '0',
-          'showInputMessage': '1',
-          'showErrorMessage': '1',
-          'allowBlank': '1',
-          'type': 'list',
-          'errorStyle': 'stop',
-          'errorTitle': '入力エラー',
-          'error': 'リストの中から選択してください。',
-          'promptTitle': '各所選択',
-          'prompt': '各所を選択してください',
-        }, nest: () {
-          builder.element('formula1', nest: () {
-            builder.text(
-                '"外,LDK,UB,洗面,洋1,洋2,洋3,寝室,小屋裏,床下,ユーティリティ"');
-          });
-        });
-        builder.element('dataValidation', attributes: {
-          'sqref': 'E2:E$lastRow',
-          'showDropDown': '0',
-          'showInputMessage': '1',
-          'showErrorMessage': '1',
-          'allowBlank': '1',
-          'type': 'list',
-          'errorStyle': 'warning',
-          'errorTitle': '確認',
-          'error': 'リストにない内容です。このまま入力を続けますか?',
-          'promptTitle': '是正指示事項',
-          'prompt': '各所を選ぶと候補が表示されます。自由に書き換えも可能です。',
-        }, nest: () {
-          builder.element('formula1', nest: () {
-            builder.text(r'INDIRECT($C2)');
-          });
-        });
-      });
-      builder.element('printOptions', attributes: {'horizontalCentered': '1'});
-      builder.element('pageMargins', attributes: {
-        'left': '0.3',
-        'right': '0.3',
-        'top': '0.5',
-        'bottom': '0.3',
-        'header': '0.1',
-        'footer': '0.1',
-      });
-      builder.element('pageSetup', attributes: {
-        'orientation': 'portrait',
-        'paperSize': '9',
-        'scale': '90',
-        'fitToWidth': '1',
-        'fitToHeight': '0',
-      });
-    });
-
-    return builder.buildDocument().toXmlString();
+  /// XML内の指定セル(例: "A2")に数値を設定する(No列の再採番用)。
+  /// スタイル(s属性)はそのまま保持し、罫線・書式を崩さない。
+  static void _setNumericCellValue(
+    XmlDocument document,
+    String cellRef,
+    int value,
+  ) {
+    final cellEl = _findCell(document, cellRef);
+    if (cellEl == null) return;
+    cellEl.children.removeWhere((node) => node is XmlElement);
+    cellEl.setAttribute('t', 'n');
+    final vEl = XmlElement(XmlName('v'));
+    vEl.children.add(XmlText('$value'));
+    cellEl.children.add(vEl);
   }
 
-  /// 追加ワークシート用のセル要素を書き込むヘルパー。
-  /// text が指定されていればインライン文字列、number が指定されていれば数値、
-  /// どちらも未指定なら空の数値型セル(既存テンプレートと同じ空セル表現)を書く。
-  static void _writeCell(
-    XmlBuilder builder,
-    String ref, {
-    String? text,
-    int? number,
-  }) {
-    if (number != null) {
-      builder.element('c', attributes: {'r': ref, 't': 'n'}, nest: () {
-        builder.element('v', nest: () => builder.text('$number'));
-      });
-      return;
+  /// sheetData内で行番号が maxRow を超える <row> 要素を削除する
+  static void _trimSheetRowsBeyond(XmlDocument document, int maxRow) {
+    final sheetData =
+        document.rootElement.findElements('sheetData', namespace: _ns).firstOrNull;
+    if (sheetData == null) return;
+    final toRemove = sheetData.findElements('row', namespace: _ns).where((r) {
+      final n = int.tryParse(r.getAttribute('r') ?? '');
+      return n != null && n > maxRow;
+    }).toList();
+    for (final r in toRemove) {
+      sheetData.children.remove(r);
     }
-    if (text != null && text.isNotEmpty) {
-      builder.element('c', attributes: {'r': ref, 't': 'inlineStr'}, nest: () {
-        builder.element('is', nest: () {
-          builder.element('t', attributes: {'xml:space': 'preserve'}, nest: () {
-            builder.text(text);
-          });
-        });
-      });
-      return;
+  }
+
+  /// mergeCells内で参照行番号が maxRow を超える <mergeCell> 要素を削除する
+  static void _trimMergeCellsBeyond(XmlDocument document, int maxRow) {
+    final mergeCellsEl =
+        document.rootElement.findElements('mergeCells', namespace: _ns).firstOrNull;
+    if (mergeCellsEl == null) return;
+    final toRemove = mergeCellsEl.findElements('mergeCell', namespace: _ns).where((m) {
+      final ref = m.getAttribute('ref') ?? '';
+      final nums = RegExp(r'\d+').allMatches(ref).map((mm) => int.parse(mm.group(0)!));
+      return nums.any((n) => n > maxRow);
+    }).toList();
+    for (final m in toRemove) {
+      mergeCellsEl.children.remove(m);
     }
-    builder.element('c', attributes: {'r': ref, 't': 'n'});
+    final remaining = mergeCellsEl.findElements('mergeCell', namespace: _ns).length;
+    if (remaining == 0) {
+      mergeCellsEl.parent?.children.remove(mergeCellsEl);
+    } else {
+      mergeCellsEl.setAttribute('count', '$remaining');
+    }
+  }
+
+  /// dataValidationのsqref範囲(例: "C2:C501")の終端行を maxRow に短縮する
+  static void _trimDataValidationRanges(XmlDocument document, int maxRow) {
+    final dvsEl =
+        document.rootElement.findElements('dataValidations', namespace: _ns).firstOrNull;
+    if (dvsEl == null) return;
+    for (final dv in dvsEl.findElements('dataValidation', namespace: _ns)) {
+      final sqref = dv.getAttribute('sqref');
+      if (sqref == null) continue;
+      final updated = sqref.replaceAllMapped(RegExp(r':([A-Z]+)(\d+)'), (m) {
+        final col = m.group(1)!;
+        final row = int.parse(m.group(2)!);
+        final newRow = row > maxRow ? maxRow : row;
+        return ':$col$newRow';
+      });
+      dv.setAttribute('sqref', updated);
+    }
+  }
+
+  /// <dimension ref="..."/> を更新する
+  static void _updateDimension(XmlDocument document, String ref) {
+    final dim = document.rootElement.findElements('dimension', namespace: _ns).firstOrNull;
+    dim?.setAttribute('ref', ref);
   }
 
   /// workbook.xml に追加ワークシートの sheet エントリと
@@ -436,9 +445,10 @@ class ExcelTemplateService {
       sheetsBuffer.write(
         '<sheet xmlns:r="$_rNs" name="$name" sheetId="$sheetId" state="visible" r:id="$rId"/>',
       );
+      // 1枚目のシートと同じ印刷範囲(A1:P51)を各追加シートにも設定する
       namesBuffer.write(
         '<definedName name="_xlnm.Print_Area" localSheetId="$localSheetId">'
-        '\'$name\'!\$A\$1:\$E\$501</definedName>',
+        '\'$name\'!\$A\$1:\$P\$$_lastItemRow</definedName>',
       );
     }
 
@@ -476,10 +486,11 @@ class ExcelTemplateService {
     return originalXml.replaceFirst('</Relationships>', '${buffer.toString()}</Relationships>');
   }
 
-  /// [Content_Types].xml に追加ワークシートのContent-Type宣言を追加する
+  /// [Content_Types].xml に追加ワークシート・追加図面のContent-Type宣言を追加する
   static String _buildModifiedContentTypesXml(
     String originalXml, {
     required List<String> extraSheetFileNames,
+    required List<String> extraDrawingFileNames,
   }) {
     if (extraSheetFileNames.isEmpty) return originalXml;
 
@@ -488,6 +499,12 @@ class ExcelTemplateService {
       buffer.write(
         '<Override PartName="/$fileName" '
         'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',
+      );
+    }
+    for (final fileName in extraDrawingFileNames) {
+      buffer.write(
+        '<Override PartName="/$fileName" '
+        'ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>',
       );
     }
     return originalXml.replaceFirst('</Types>', '${buffer.toString()}</Types>');
