@@ -20,6 +20,10 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   final ScrollController _scrollController = ScrollController();
   final Map<int, GlobalKey> _itemKeys = {};
 
+  // 文字入力中(TextFieldにフォーカスがある間)は true になる。
+  // この間は「項目を追加」ボタンを透明にして、入力中の文字に被らないようにする。
+  bool _isTextInputFocused = false;
+
   GlobalKey _keyForNo(int no) => _itemKeys.putIfAbsent(no, () => GlobalKey());
 
   @override
@@ -27,12 +31,25 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     super.initState();
     // 画面を開いた時、自動的に最後に入力した行までスクロールする
     WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToLastEntry());
+    FocusManager.instance.addListener(_onGlobalFocusChanged);
   }
 
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_onGlobalFocusChanged);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// アプリ全体のフォーカス状態を監視し、文字入力欄(TextField/TextFormField)に
+  /// フォーカスが当たっている間だけ _isTextInputFocused を true にする。
+  /// (ドロップダウンのフォーカスでは反応させず、あくまで「文字を打っている最中」のみを検知する)
+  void _onGlobalFocusChanged() {
+    final focusedWidget = FocusManager.instance.primaryFocus?.context?.widget;
+    final isTextInput = focusedWidget is EditableText;
+    if (isTextInput != _isTextInputFocused) {
+      setState(() => _isTextInputFocused = isTextInput);
+    }
   }
 
   /// 最後に入力した行(「各所」または「是正指示事項」が入っている一番下の行)
@@ -121,14 +138,22 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
         ],
       ),
       floatingActionButton: canAdd
-          ? FloatingActionButton.extended(
-              onPressed: () async {
-                await provider.addItem();
-                // 追加後、末尾までスクロールできるようにフィルターを解除
-                if (_onlyFilled) setState(() => _onlyFilled = false);
-              },
-              icon: const Icon(Icons.add),
-              label: const Text('項目を追加'),
+          ? AnimatedOpacity(
+              opacity: _isTextInputFocused ? 0.0 : 1.0,
+              duration: const Duration(milliseconds: 150),
+              // 文字入力中はタップも無効化し、誤って裏の文字をタップしてしまわないようにする
+              child: IgnorePointer(
+                ignoring: _isTextInputFocused,
+                child: FloatingActionButton.extended(
+                  onPressed: () async {
+                    await provider.addItem();
+                    // 追加後、末尾までスクロールできるようにフィルターを解除
+                    if (_onlyFilled) setState(() => _onlyFilled = false);
+                  },
+                  icon: const Icon(Icons.add),
+                  label: const Text('項目を追加'),
+                ),
+              ),
             )
           : null,
       body: Column(
@@ -164,17 +189,25 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
               itemBuilder: (context, index) {
                 if (index == filtered.length) {
                   // リスト末尾: 項目追加カード
+                  // 入力中(フォーカス中)は透明にして、文字入力の視認性を優先する
                   return Padding(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
                     child: canAdd
-                        ? OutlinedButton.icon(
-                            onPressed: () async {
-                              await provider.addItem();
-                            },
-                            icon: const Icon(Icons.add),
-                            label: Text('項目を追加(現在 ${items.length} 件)'),
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(double.infinity, 48),
+                        ? AnimatedOpacity(
+                            opacity: _isTextInputFocused ? 0.0 : 1.0,
+                            duration: const Duration(milliseconds: 150),
+                            child: IgnorePointer(
+                              ignoring: _isTextInputFocused,
+                              child: OutlinedButton.icon(
+                                onPressed: () async {
+                                  await provider.addItem();
+                                },
+                                icon: const Icon(Icons.add),
+                                label: Text('項目を追加(現在 ${items.length} 件)'),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(double.infinity, 48),
+                                ),
+                              ),
                             ),
                           )
                         : Center(

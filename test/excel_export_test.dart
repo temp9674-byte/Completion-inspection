@@ -67,7 +67,7 @@ void main() {
     expect(sheetXml.contains('M26G406186'), true);
   });
 
-  test('50件を超えて追加した項目もExcelに正しく出力できる', () async {
+  test('50件を超えて追加した項目は新しいワークシートに出力される', () async {
     final cover = CoverInfo(constructionName: '50件超えテスト');
     // 標準50件 + 追加10件 = 60件
     final items = List.generate(60, (i) => InspectionItem(no: i + 1));
@@ -78,15 +78,62 @@ void main() {
     expect(bytes.isNotEmpty, true);
 
     final archive = ZipDecoder().decodeBytes(bytes);
-    final sheetXml = utf8.decode(
+
+    // 1枚目のシートにはNo.60(行61)の内容が書き込まれていないこと(=下に埋もれない)
+    final sheet1Xml = utf8.decode(
       archive.files.firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml').content as List<int>,
     );
+    expect(sheet1Xml.contains('追加項目の動作確認テキスト'), false);
 
-    // No.60はrow61(=no+1)に書き込まれているはず
-    expect(sheetXml.contains('<c r="A61"'), true);
-    expect(sheetXml.contains('追加項目の動作確認テキスト'), true);
+    // 51件目以降用の新しいワークシートファイルが追加されていること
+    final extSheet = archive.files.firstWhere(
+      (f) => f.name == 'xl/worksheets/sheet_ext1.xml',
+      orElse: () => throw Exception('追加ワークシートが見つかりません'),
+    );
+    final extXml = utf8.decode(extSheet.content as List<int>);
+    // No.51は新シートの行2(ヘッダー行の次)に書き込まれているはず
+    expect(extXml.contains('<c r="A2" t="n"><v>51</v></c>'), true);
+    // No.60(10件目)は新シートの行11
+    expect(extXml.contains('追加項目の動作確認テキスト'), true);
+
+    // workbook.xml に新しいシート(51から始まるシート名)が登録されていること
+    final workbookXml = utf8.decode(
+      archive.files.firstWhere((f) => f.name == 'xl/workbook.xml').content as List<int>,
+    );
+    expect(workbookXml.contains('51'), true);
+
+    // workbook.xml.rels / [Content_Types].xml にも追加シートの定義が反映されていること
+    final relsXml = utf8.decode(
+      archive.files.firstWhere((f) => f.name == 'xl/_rels/workbook.xml.rels').content as List<int>,
+    );
+    expect(relsXml.contains('sheet_ext1.xml'), true);
+
+    final contentTypesXml = utf8.decode(
+      archive.files.firstWhere((f) => f.name == '[Content_Types].xml').content as List<int>,
+    );
+    expect(contentTypesXml.contains('sheet_ext1.xml'), true);
 
     // テンプレート側の上限(500件)を超えないことを確認
     expect(ExcelTemplateService.maxItemCount, greaterThanOrEqualTo(60));
+  });
+
+  test('100件を超える場合は2枚以上の追加ワークシートに分割される', () async {
+    final cover = CoverInfo(constructionName: '2枚分割テスト');
+    // 標準50件 + 追加70件 = 120件 (51-100が1枚目の追加シート、101-120が2枚目)
+    final items = List.generate(120, (i) => InspectionItem(no: i + 1));
+    items[119].place = 'LDK';
+    items[119].note = '2枚目シートの最終項目';
+
+    final bytes = await ExcelTemplateService.buildXlsx(cover: cover, items: items);
+    final archive = ZipDecoder().decodeBytes(bytes);
+
+    final sheetNames = archive.files.map((f) => f.name).toList();
+    expect(sheetNames.contains('xl/worksheets/sheet_ext1.xml'), true);
+    expect(sheetNames.contains('xl/worksheets/sheet_ext2.xml'), true);
+
+    final ext2Xml = utf8.decode(
+      archive.files.firstWhere((f) => f.name == 'xl/worksheets/sheet_ext2.xml').content as List<int>,
+    );
+    expect(ext2Xml.contains('2枚目シートの最終項目'), true);
   });
 }
