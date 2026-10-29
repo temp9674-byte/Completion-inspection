@@ -35,6 +35,7 @@ class ExcelTemplateService {
   static const String _workbookPath = 'xl/workbook.xml';
   static const String _workbookRelsPath = 'xl/_rels/workbook.xml.rels';
   static const String _contentTypesPath = '[Content_Types].xml';
+  static const String _stylesPath = 'xl/styles.xml';
   static const String _ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   static const String _rNs =
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -44,6 +45,12 @@ class ExcelTemplateService {
 
   /// 1枚のワークシートに収める点検項目の件数(50件を超えたら新しいシートに分割する)
   static const int itemsPerSheet = 50;
+
+  /// 「各所」(C列)セルの文字サイズ
+  static const double _placeFontSize = 11;
+
+  /// 「是正指示事項」(E列)・電気メーター№・水道メーター№セルの文字サイズ
+  static const double _largeFontSize = 18;
 
   /// 1枚目シートの点検項目データ行の最終行番号(ヘッダー行1 + 項目50件 = 51行目まで)
   static const int _lastItemRow = itemsPerSheet + 1;
@@ -89,6 +96,19 @@ class ExcelTemplateService {
           orElse: () => throw Exception('テンプレート内に $_drawingRelsPath が見つかりません'),
         )
         .content as List<int>;
+    final originalStylesXml = utf8.decode(
+      archive.files
+          .firstWhere(
+            (f) => f.name == _stylesPath,
+            orElse: () => throw Exception('テンプレート内に $_stylesPath が見つかりません'),
+          )
+          .content as List<int>,
+    );
+
+    // 「各所」「是正指示事項」「電気/水道メーター№」の文字サイズを指定値に
+    // 変更するためのスタイル管理(罫線・配置・結合は元のまま、フォントサイズだけ
+    // 変更した新しいスタイルをstyles.xmlに追加して差し替える)。
+    final styleSizer = _FontSizeStyleSizer(originalStylesXml);
 
     // ---- 1枚目のシート(表紙 + No.1〜50)を生成 ----
     final document = XmlDocument.parse(originalSheet1Xml);
@@ -99,6 +119,7 @@ class ExcelTemplateService {
       _setInlineStringCell(document, 'E$row', item.note);
     }
     _applyCoverInfo(document, cover);
+    _applyFontSizes(document, styleSizer);
     final sheet1Bytes = Uint8List.fromList(utf8.encode(document.toXmlString()));
 
     // ---- 51件目以降: 50件ごとに追加シートを作成 ----
@@ -139,6 +160,7 @@ class ExcelTemplateService {
       }
       // 表紙情報(工事名・検査日・メーター№等)は1枚目と同じ内容を継続表示する
       _applyCoverInfo(extraDoc, cover);
+      _applyFontSizes(extraDoc, styleSizer);
 
       // 51行目より下(テンプレートの未使用行52〜501)は不要なため取り除き、
       // ファイルサイズと処理量を抑える。
@@ -229,6 +251,11 @@ class ExcelTemplateService {
         );
         final b = Uint8List.fromList(utf8.encode(modified));
         newArchive.addFile(ArchiveFile(file.name, b.length, b));
+      } else if (file.name == _stylesPath) {
+        // 「各所」「是正指示事項」「メーター№」の文字サイズ変更用に追加した
+        // フォント・スタイル定義を反映したstyles.xmlに差し替える。
+        final b = Uint8List.fromList(utf8.encode(styleSizer.buildModifiedStylesXml()));
+        newArchive.addFile(ArchiveFile(file.name, b.length, b));
       } else {
         final content = file.content as List<int>;
         newArchive.addFile(ArchiveFile(file.name, content.length, content));
@@ -285,6 +312,20 @@ class ExcelTemplateService {
     // 電気メータ№(F46「電気メータ№」の値セル)・水道メータ№(F47「水道メータ№」の値セル)
     setCellText('G46', cover.electricMeterNo);
     setCellText('G47', cover.waterMeterNo);
+  }
+
+  /// 「各所」(C列)・「是正指示事項」(E列)・電気メーター№(G46)・
+  /// 水道メーター№(G47・結合先のH47も含む)の文字サイズを変更する。
+  /// 罫線・背景色・配置(左右寄せ等)は元のスタイルのまま、フォントサイズだけを
+  /// [_FontSizeStyleSizer] が用意した専用スタイルに差し替える。
+  static void _applyFontSizes(XmlDocument document, _FontSizeStyleSizer sizer) {
+    for (var row = 2; row <= _lastItemRow; row++) {
+      sizer.applyFontSize(document, 'C$row', _placeFontSize);
+      sizer.applyFontSize(document, 'E$row', _largeFontSize);
+    }
+    sizer.applyFontSize(document, 'G46', _largeFontSize);
+    sizer.applyFontSize(document, 'G47', _largeFontSize);
+    sizer.applyFontSize(document, 'H47', _largeFontSize);
   }
 
   /// 指定セル(例: "C2")の XmlElement を探す。見つからなければ null。
@@ -521,4 +562,125 @@ class ExcelTemplateService {
 
 extension _FirstOrNullExt<T> on Iterable<T> {
   T? get firstOrNull => isEmpty ? null : first;
+}
+
+/// 指定セルのフォントサイズだけを変更するためのヘルパー。
+///
+/// Excelのセル書式(xf)は「fontId」「borderId」「配置」などをまとめて1つの
+/// インデックスとして持つため、フォントサイズだけを変えたい場合でも
+/// 「元のxfと同じ罫線・配置を保ったまま、fontIdだけ別サイズのフォントを指す
+/// 新しいxf」を作って差し替える必要がある。
+///
+/// 1つのxf・フォントの組み合わせ(例: 「fontId=1を使うxf=98」を11ptに変更)は
+/// 複数のセルで共有されていることが多いため、同じ (元xfIndex, 目的サイズ) の
+/// 組み合わせに対しては1回だけ新しいfont/xfを作成し、以降はキャッシュを再利用する。
+/// これにより styles.xml に無駄な重複エントリが増えるのを防ぐ。
+class _FontSizeStyleSizer {
+  final XmlDocument _stylesDoc;
+  late int _fontCount;
+  late int _cellXfsCount;
+
+  // キー: "元のxfインデックス_目的のフォントサイズ" -> 新しく作成したxfインデックス
+  final Map<String, int> _xfCache = {};
+
+  static const String _ns =
+      'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+
+  _FontSizeStyleSizer(String originalStylesXml)
+      : _stylesDoc = XmlDocument.parse(originalStylesXml) {
+    _fontCount = int.tryParse(_fonts.getAttribute('count') ?? '') ??
+        _fonts.childElements.length;
+    _cellXfsCount = int.tryParse(_cellXfs.getAttribute('count') ?? '') ??
+        _cellXfs.childElements.length;
+  }
+
+  XmlElement get _fonts =>
+      _stylesDoc.rootElement.findElements('fonts', namespace: _ns).first;
+  XmlElement get _cellXfs =>
+      _stylesDoc.rootElement.findElements('cellXfs', namespace: _ns).first;
+
+  /// [document] 内の [cellRef] セルのフォントサイズを [fontSize] に変更する。
+  /// セルが見つからない、またはs属性(スタイルインデックス)を持たない場合は何もしない。
+  void applyFontSize(XmlDocument document, String cellRef, double fontSize) {
+    final cellEl = ExcelTemplateService._findCell(document, cellRef);
+    if (cellEl == null) return;
+
+    final sAttr = cellEl.getAttribute('s');
+    final currentXfIndex = int.tryParse(sAttr ?? '0') ?? 0;
+
+    final newXfIndex = _resolveSizedXfIndex(currentXfIndex, fontSize);
+    cellEl.setAttribute('s', '$newXfIndex');
+  }
+
+  /// 「元のxfインデックス + 目的のフォントサイズ」の組み合わせに対応する
+  /// 新しいxfインデックスを返す(未作成ならこの場で作成してキャッシュする)。
+  int _resolveSizedXfIndex(int originalXfIndex, double fontSize) {
+    final cacheKey = '${originalXfIndex}_$fontSize';
+    final cached = _xfCache[cacheKey];
+    if (cached != null) return cached;
+
+    final xfs = _cellXfs.findElements('xf', namespace: _ns).toList();
+    if (originalXfIndex < 0 || originalXfIndex >= xfs.length) {
+      // 想定外のインデックスの場合は変更を諦め、元のインデックスをそのまま返す
+      return originalXfIndex;
+    }
+    final originalXf = xfs[originalXfIndex];
+    final originalFontId =
+        int.tryParse(originalXf.getAttribute('fontId') ?? '0') ?? 0;
+
+    final newFontId = _resolveSizedFontId(originalFontId, fontSize);
+
+    // 元のxfを複製し、fontIdだけ新しいものに差し替える
+    final newXf = originalXf.copy();
+    newXf.setAttribute('fontId', '$newFontId');
+    newXf.setAttribute('applyFont', '1');
+
+    _cellXfs.children.add(newXf);
+    final newIndex = _cellXfsCount;
+    _cellXfsCount++;
+    _cellXfs.setAttribute('count', '$_cellXfsCount');
+
+    _xfCache[cacheKey] = newIndex;
+    return newIndex;
+  }
+
+  // キー: "元のfontId_目的のフォントサイズ" -> 新しく作成したfontId
+  final Map<String, int> _fontCache = {};
+
+  /// 「元のfontId + 目的のフォントサイズ」の組み合わせに対応する
+  /// 新しいfontIdを返す(未作成ならこの場で作成してキャッシュする)。
+  int _resolveSizedFontId(int originalFontId, double fontSize) {
+    final cacheKey = '${originalFontId}_$fontSize';
+    final cached = _fontCache[cacheKey];
+    if (cached != null) return cached;
+
+    final fonts = _fonts.findElements('font', namespace: _ns).toList();
+    final XmlElement originalFont = (originalFontId >= 0 && originalFontId < fonts.length)
+        ? fonts[originalFontId]
+        : fonts.first;
+
+    final newFont = originalFont.copy();
+    final sizeStr = fontSize == fontSize.roundToDouble()
+        ? '${fontSize.toInt()}'
+        : '$fontSize';
+    final existingSz = newFont.findElements('sz', namespace: _ns).firstOrNull;
+    if (existingSz != null) {
+      existingSz.setAttribute('val', sizeStr);
+    } else {
+      final szEl = XmlElement(XmlName('sz'));
+      szEl.setAttribute('val', sizeStr);
+      newFont.children.add(szEl);
+    }
+
+    _fonts.children.add(newFont);
+    final newId = _fontCount;
+    _fontCount++;
+    _fonts.setAttribute('count', '$_fontCount');
+
+    _fontCache[cacheKey] = newId;
+    return newId;
+  }
+
+  /// 変更を反映したstyles.xmlの文字列を返す
+  String buildModifiedStylesXml() => _stylesDoc.toXmlString();
 }
