@@ -36,12 +36,39 @@ class ProjectsScreen extends StatelessWidget {
                       Icons.description,
                       color: isCurrent ? const Color(0xFF1565C0) : Colors.grey,
                     ),
-                    title: Text(
-                      p.cover.constructionName.isEmpty
-                          ? p.title
-                          : p.cover.constructionName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    title: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            p.cover.constructionName.isEmpty
+                                ? p.title
+                                : p.cover.constructionName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (p.isImported) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE65100),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              '受信',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     subtitle: Text(
                       '更新: ${p.updatedAt.year}/${p.updatedAt.month}/${p.updatedAt.day} '
@@ -53,7 +80,10 @@ class ProjectsScreen extends StatelessWidget {
                       children: [
                         IconButton(
                           tooltip: '各所・是正指示事項をクリアして複製',
-                          icon: const Icon(Icons.copy_outlined, color: Color(0xFF1565C0)),
+                          icon: const Icon(
+                            Icons.copy_outlined,
+                            color: Color(0xFF1565C0),
+                          ),
                           onPressed: () async {
                             final ok = await showDialog<bool>(
                               context: context,
@@ -67,24 +97,31 @@ class ProjectsScreen extends StatelessWidget {
                                 ),
                                 actions: [
                                   TextButton(
-                                    onPressed: () => Navigator.pop(context, false),
+                                    onPressed: () =>
+                                        Navigator.pop(context, false),
                                     child: const Text('キャンセル'),
                                   ),
                                   ElevatedButton(
-                                    onPressed: () => Navigator.pop(context, true),
+                                    onPressed: () =>
+                                        Navigator.pop(context, true),
                                     child: const Text('複製する'),
                                   ),
                                 ],
                               ),
                             );
                             if (ok == true && context.mounted) {
-                              await context.read<ProjectProvider>().duplicateProject(p.id);
+                              await context
+                                  .read<ProjectProvider>()
+                                  .duplicateProject(p.id);
                               if (context.mounted) Navigator.pop(context);
                             }
                           },
                         ),
                         IconButton(
-                          icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            color: Colors.redAccent,
+                          ),
                           onPressed: () async {
                             final ok = await showDialog<bool>(
                               context: context,
@@ -93,18 +130,22 @@ class ProjectsScreen extends StatelessWidget {
                                 content: const Text('この案件を削除しますか?'),
                                 actions: [
                                   TextButton(
-                                    onPressed: () => Navigator.pop(context, false),
+                                    onPressed: () =>
+                                        Navigator.pop(context, false),
                                     child: const Text('キャンセル'),
                                   ),
                                   ElevatedButton(
-                                    onPressed: () => Navigator.pop(context, true),
+                                    onPressed: () =>
+                                        Navigator.pop(context, true),
                                     child: const Text('削除'),
                                   ),
                                 ],
                               ),
                             );
                             if (ok == true && context.mounted) {
-                              await context.read<ProjectProvider>().deleteProject(p.id);
+                              await context
+                                  .read<ProjectProvider>()
+                                  .deleteProject(p.id);
                             }
                           },
                         ),

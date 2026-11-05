@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/project_provider.dart';
 import '../services/drawing_export_builder.dart';
 import '../services/export_service.dart';
+import '../services/project_share_service.dart';
 import 'manual_screen.dart';
 
 /// Excel書き出し・共有画面
@@ -22,9 +23,9 @@ class _ExportScreenState extends State<ExportScreen> {
       await action();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('エラーが発生しました: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('エラーが発生しました: $e')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -45,9 +46,9 @@ class _ExportScreenState extends State<ExportScreen> {
           IconButton(
             tooltip: '使い方マニュアル',
             icon: const Icon(Icons.help_outline),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const ManualScreen()),
-            ),
+            onPressed: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const ManualScreen())),
           ),
         ],
       ),
@@ -70,7 +71,9 @@ class _ExportScreenState extends State<ExportScreen> {
                               ? project.title
                               : project.cover.constructionName,
                           style: const TextStyle(
-                              fontSize: 17, fontWeight: FontWeight.bold),
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
                     ],
@@ -93,8 +96,8 @@ class _ExportScreenState extends State<ExportScreen> {
             onPressed: _busy
                 ? null
                 : () => _run(() async {
-                      await ExportService.shareXlsx(project);
-                    }),
+                    await ExportService.shareXlsx(project);
+                  }),
             icon: const Icon(Icons.table_chart),
             label: const Text('Excel(.xlsx)として書き出す・共有'),
           ),
@@ -103,13 +106,13 @@ class _ExportScreenState extends State<ExportScreen> {
             onPressed: _busy || pdfs.isEmpty
                 ? null
                 : () => _run(() async {
-                      final exportable = await DrawingExportBuilder.buildAll(
-                        pdfs,
-                        provider.markersForPdf,
-                        cover: project.cover,
-                      );
-                      await ExportService.shareXlsxWithPdfs(project, exportable);
-                    }),
+                    final exportable = await DrawingExportBuilder.buildAll(
+                      pdfs,
+                      provider.markersForPdf,
+                      cover: project.cover,
+                    );
+                    await ExportService.shareXlsxWithPdfs(project, exportable);
+                  }),
             icon: const Icon(Icons.folder_zip_outlined),
             label: const Text('Excel + 図面・写真をまとめて共有(ZIP)'),
           ),
@@ -118,13 +121,13 @@ class _ExportScreenState extends State<ExportScreen> {
             onPressed: _busy || pdfs.isEmpty
                 ? null
                 : () => _run(() async {
-                      final exportable = await DrawingExportBuilder.buildAll(
-                        pdfs,
-                        provider.markersForPdf,
-                        cover: project.cover,
-                      );
-                      await ExportService.shareDrawingsOnly(project, exportable);
-                    }),
+                    final exportable = await DrawingExportBuilder.buildAll(
+                      pdfs,
+                      provider.markersForPdf,
+                      cover: project.cover,
+                    );
+                    await ExportService.shareDrawingsOnly(project, exportable);
+                  }),
             icon: const Icon(Icons.picture_as_pdf_outlined),
             label: const Text('図面・写真だけを書き出す'),
           ),
@@ -139,6 +142,79 @@ class _ExportScreenState extends State<ExportScreen> {
               ),
             ),
           ],
+          const SizedBox(height: 28),
+          const Divider(),
+          const SizedBox(height: 8),
+          Row(
+            children: const [
+              Icon(Icons.swap_horiz, color: Color(0xFF1565C0)),
+              SizedBox(width: 8),
+              Text(
+                '他の人に続きを書いてもらう',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ElevatedButton.icon(
+            onPressed: _busy
+                ? null
+                : () => _run(() async {
+                    await ProjectShareService.shareProject(project);
+                  }),
+            icon: const Icon(Icons.send_outlined),
+            label: const Text('この案件を共有する(続きを編集できる形式)'),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _busy
+                ? null
+                : () {
+                    final projectProvider = context.read<ProjectProvider>();
+                    final messenger = ScaffoldMessenger.of(context);
+                    _run(() async {
+                      final jsonStr = await ProjectShareService.pickShareFile();
+                      if (jsonStr == null) return;
+                      final imported = await projectProvider
+                          .importSharedProject(jsonStr);
+                      if (!mounted) return;
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '「${imported.title}」を受信しました。続きを編集できます。',
+                          ),
+                        ),
+                      );
+                    });
+                  },
+            icon: const Icon(Icons.file_open_outlined),
+            label: const Text('共有ファイルを読み込む'),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            color: const Color(0xFFFFF8E1),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline, color: Colors.orange.shade800),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'ここで共有・読み込みされるのは「表紙情報」と「点検リスト(各所・是正指示事項)」'
+                      'の中身だけです(添付した図面・写真は含まれません)。\n'
+                      '読み込んだ案件は、案件一覧に「受信」のラベル付きで追加されます。',
+                      style: TextStyle(
+                        color: Colors.grey.shade800,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 24),
           Card(
             color: const Color(0xFFEFF5FF),
@@ -154,7 +230,10 @@ class _ExportScreenState extends State<ExportScreen> {
                       '出力されるExcelファイルは、元の点検票フォーマット(セル結合・ドロップダウン付き)'
                       'をそのまま引き継いでいます。PCで開いても各所・是正指示事項のドロップダウンが利用できます。\n'
                       '図面・写真に配置した番号・線・チェック等のマーカーは画像として焼き込んだ状態で書き出されます。',
-                      style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                      style: TextStyle(
+                        color: Colors.grey.shade800,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
                 ],
@@ -180,8 +259,10 @@ class _InfoRow extends StatelessWidget {
         children: [
           SizedBox(
             width: 90,
-            child: Text(label,
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+            child: Text(
+              label,
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+            ),
           ),
           Expanded(
             child: Text(

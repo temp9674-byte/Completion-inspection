@@ -37,63 +37,15 @@ const Map<String, List<String>> kDefaultItemsByPlace = {
     '分電盤カバーを開ける',
     'その他',
   ],
-  'UB': [
-    '浴室点検口を開ける',
-    '換気扇カバーを開ける',
-    '浴室収納を開ける',
-    'エプロンを開ける',
-    'その他',
-  ],
-  '洗面': [
-    '洗面台下収納を開ける',
-    '洗濯機パン点検口を開ける',
-    '点検口を開ける',
-    '収納を開ける',
-    'その他',
-  ],
-  '洋1': [
-    'クローゼットを開ける',
-    '収納を開ける',
-    '押入れを開ける',
-    '点検口を開ける',
-    'その他',
-  ],
-  '洋2': [
-    'クローゼットを開ける',
-    '収納を開ける',
-    '押入れを開ける',
-    '点検口を開ける',
-    'その他',
-  ],
-  '洋3': [
-    'クローゼットを開ける',
-    '収納を開ける',
-    '押入れを開ける',
-    '点検口を開ける',
-    'その他',
-  ],
-  '寝室': [
-    'ウォークインクローゼットを開ける',
-    '収納を開ける',
-    '押入れを開ける',
-    '点検口を開ける',
-    'その他',
-  ],
-  '小屋裏': [
-    '小屋裏点検口を開ける',
-    '収納を開ける',
-    'その他',
-  ],
-  '床下': [
-    '床下点検口を開ける',
-    'その他',
-  ],
-  'ユーティリティ': [
-    '収納を開ける',
-    '分電盤カバーを開ける',
-    '点検口を開ける',
-    'その他',
-  ],
+  'UB': ['浴室点検口を開ける', '換気扇カバーを開ける', '浴室収納を開ける', 'エプロンを開ける', 'その他'],
+  '洗面': ['洗面台下収納を開ける', '洗濯機パン点検口を開ける', '点検口を開ける', '収納を開ける', 'その他'],
+  '洋1': ['クローゼットを開ける', '収納を開ける', '押入れを開ける', '点検口を開ける', 'その他'],
+  '洋2': ['クローゼットを開ける', '収納を開ける', '押入れを開ける', '点検口を開ける', 'その他'],
+  '洋3': ['クローゼットを開ける', '収納を開ける', '押入れを開ける', '点検口を開ける', 'その他'],
+  '寝室': ['ウォークインクローゼットを開ける', '収納を開ける', '押入れを開ける', '点検口を開ける', 'その他'],
+  '小屋裏': ['小屋裏点検口を開ける', '収納を開ける', 'その他'],
+  '床下': ['床下点検口を開ける', 'その他'],
+  'ユーティリティ': ['収納を開ける', '分電盤カバーを開ける', '点検口を開ける', 'その他'],
 };
 
 class InspectionItem extends HiveObject {
@@ -101,11 +53,7 @@ class InspectionItem extends HiveObject {
   String place; // 各所(CD列結合セルの値)
   String note; // 是正指示事項(E列)
 
-  InspectionItem({
-    required this.no,
-    this.place = '',
-    this.note = '',
-  });
+  InspectionItem({required this.no, this.place = '', this.note = ''});
 
   InspectionItem copyWith({String? place, String? note}) {
     return InspectionItem(
@@ -114,6 +62,16 @@ class InspectionItem extends HiveObject {
       note: note ?? this.note,
     );
   }
+
+  /// 案件共有ファイル(JSON)への書き出し用
+  Map<String, dynamic> toJson() => {'no': no, 'place': place, 'note': note};
+
+  /// 案件共有ファイル(JSON)からの読み込み用
+  factory InspectionItem.fromJson(Map<String, dynamic> json) => InspectionItem(
+    no: json['no'] as int,
+    place: json['place'] as String? ?? '',
+    note: json['note'] as String? ?? '',
+  );
 }
 
 class InspectionItemAdapter extends TypeAdapter<InspectionItem> {

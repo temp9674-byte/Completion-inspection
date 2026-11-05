@@ -8,6 +8,7 @@ import '../models/pdf_marker.dart';
 import '../services/storage_service.dart';
 import '../services/pdf_service.dart';
 import '../services/excel_template_service.dart';
+import '../services/project_share_service.dart';
 
 /// 現在編集中の点検案件(InspectionProject)を管理するProvider
 class ProjectProvider extends ChangeNotifier {
@@ -49,9 +50,7 @@ class ProjectProvider extends ChangeNotifier {
   }
 
   Future<InspectionProject> createNewProject() async {
-    final project = InspectionProject.createEmpty(
-      _uuid.v4(),
-    );
+    final project = InspectionProject.createEmpty(_uuid.v4());
     await StorageService.projectsBox.put(project.id, project);
     _current = project;
     notifyListeners();
@@ -69,6 +68,20 @@ class ProjectProvider extends ChangeNotifier {
     _current = newProject;
     notifyListeners();
     return newProject;
+  }
+
+  /// 他の端末で書き出した共有ファイル(JSON文字列)を取り込み、新しい案件として
+  /// 追加して現在の案件に切り替える。表紙情報・点検リストの中身だけを取り込み、
+  /// 図面・写真は含まれない(送信側の「案件を共有」機能が中身だけを書き出すため)。
+  ///
+  /// 取り込まれた案件は [InspectionProject.isImported] が true になり、
+  /// 案件一覧で「受信」ラベルが表示されて自分で作った案件と見分けられる。
+  Future<InspectionProject> importSharedProject(String jsonStr) async {
+    final project = ProjectShareService.parseShareJson(jsonStr, _uuid.v4());
+    await StorageService.projectsBox.put(project.id, project);
+    _current = project;
+    notifyListeners();
+    return project;
   }
 
   Future<void> deleteProject(String id) async {
@@ -115,7 +128,8 @@ class ProjectProvider extends ChangeNotifier {
   }
 
   /// これ以上項目を追加できるか(Excelテンプレートの上限件数まで)
-  bool get canAddItem => _current.items.length < ExcelTemplateService.maxItemCount;
+  bool get canAddItem =>
+      _current.items.length < ExcelTemplateService.maxItemCount;
 
   /// 点検項目を末尾に1件追加する
   Future<void> addItem() async {
@@ -299,7 +313,11 @@ class ProjectProvider extends ChangeNotifier {
   }
 
   /// タップした位置(アンカー)自体を微調整する。相対座標(0.0〜1.0)で指定。
-  Future<void> updateMarkerAnchorPosition(String markerId, double dx, double dy) async {
+  Future<void> updateMarkerAnchorPosition(
+    String markerId,
+    double dx,
+    double dy,
+  ) async {
     final marker = StorageService.markersBox.get(markerId);
     if (marker == null) return;
     marker.dx = dx.clamp(0.0, 1.0);
@@ -310,7 +328,11 @@ class ProjectProvider extends ChangeNotifier {
 
   /// 番号ラベルの表示位置をアンカーからの相対オフセットで移動する。
   /// アンカー(タップした位置)自体は変更しない。
-  Future<void> updateMarkerLabelOffset(String markerId, double labelDx, double labelDy) async {
+  Future<void> updateMarkerLabelOffset(
+    String markerId,
+    double labelDx,
+    double labelDy,
+  ) async {
     final marker = StorageService.markersBox.get(markerId);
     if (marker == null) return;
     marker.labelDx = labelDx;

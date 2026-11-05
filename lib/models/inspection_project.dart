@@ -14,6 +14,9 @@ class InspectionProject extends HiveObject {
   List<String> pdfIds; // DrawingPdf.id のリスト
   DateTime createdAt;
   DateTime updatedAt;
+  // 他の端末で書き出した共有ファイルを読み込んで作成された案件かどうか。
+  // 案件一覧で「受信」ラベルを表示し、自分で作った案件と見分けられるようにする。
+  bool isImported;
 
   InspectionProject({
     required this.id,
@@ -23,6 +26,7 @@ class InspectionProject extends HiveObject {
     required this.pdfIds,
     required this.createdAt,
     required this.updatedAt,
+    this.isImported = false,
   });
 
   factory InspectionProject.createEmpty(String id) {
@@ -101,13 +105,15 @@ class InspectionProjectAdapter extends TypeAdapter<InspectionProject> {
       pdfIds: (fields[4] as List).cast<String>(),
       createdAt: fields[5] as DateTime,
       updatedAt: fields[6] as DateTime,
+      // 旧データ(フィールドが存在しない)は自作の案件として扱う(false)
+      isImported: fields[7] as bool? ?? false,
     );
   }
 
   @override
   void write(BinaryWriter writer, InspectionProject obj) {
     writer
-      ..writeByte(7)
+      ..writeByte(8)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -121,6 +127,8 @@ class InspectionProjectAdapter extends TypeAdapter<InspectionProject> {
       ..writeByte(5)
       ..write(obj.createdAt)
       ..writeByte(6)
-      ..write(obj.updatedAt);
+      ..write(obj.updatedAt)
+      ..writeByte(7)
+      ..write(obj.isImported);
   }
 }

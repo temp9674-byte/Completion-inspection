@@ -28,6 +28,36 @@ class CoverInfo extends HiveObject {
     this.inspector = '',
     this.qualityDept = '品質管理部',
   });
+
+  /// 案件共有ファイル(JSON)への書き出し用
+  Map<String, dynamic> toJson() => {
+    'department': department,
+    'officeName': officeName,
+    'electricMeterNo': electricMeterNo,
+    'waterMeterNo': waterMeterNo,
+    'constructionNo': constructionNo,
+    'constructionName': constructionName,
+    'inspectionDate': inspectionDate,
+    'inspectionTime': inspectionTime,
+    'constructionManager': constructionManager,
+    'inspector': inspector,
+    'qualityDept': qualityDept,
+  };
+
+  /// 案件共有ファイル(JSON)からの読み込み用
+  factory CoverInfo.fromJson(Map<String, dynamic> json) => CoverInfo(
+    department: json['department'] as String? ?? '品質管理部',
+    officeName: json['officeName'] as String? ?? '',
+    electricMeterNo: json['electricMeterNo'] as String? ?? '',
+    waterMeterNo: json['waterMeterNo'] as String? ?? '',
+    constructionNo: json['constructionNo'] as String? ?? '',
+    constructionName: json['constructionName'] as String? ?? '',
+    inspectionDate: json['inspectionDate'] as String? ?? '',
+    inspectionTime: json['inspectionTime'] as String? ?? '',
+    constructionManager: json['constructionManager'] as String? ?? '',
+    inspector: json['inspector'] as String? ?? '',
+    qualityDept: json['qualityDept'] as String? ?? '品質管理部',
+  );
 }
 
 class CoverInfoAdapter extends TypeAdapter<CoverInfo> {
