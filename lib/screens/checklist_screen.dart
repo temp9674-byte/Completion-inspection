@@ -5,6 +5,7 @@ import '../models/inspection_project.dart';
 import '../providers/project_provider.dart';
 import '../services/excel_template_service.dart';
 import 'note_list_editor_screen.dart';
+import 'note_template_picker_screen.dart';
 import 'place_list_editor_screen.dart';
 
 /// 点検リスト画面: 各項目で「各所」と「是正指示事項」を編集する(項目は50件から自由に追加可能)
@@ -404,46 +405,68 @@ class _NoteDropdown extends StatefulWidget {
 }
 
 class _NoteDropdownState extends State<_NoteDropdown> {
-  late TextEditingController _freeTextController;
-  final FocusNode _freeTextFocusNode = FocusNode();
+  late TextEditingController _noteController;
+  final FocusNode _noteFocusNode = FocusNode();
 
   @override
   void initState() {
     super.initState();
-    _freeTextController = TextEditingController(text: widget.item.note);
-    _freeTextFocusNode.addListener(_onFocusChange);
+    _noteController = TextEditingController(text: widget.item.note);
+    _noteFocusNode.addListener(_onFocusChange);
   }
 
   @override
   void didUpdateWidget(covariant _NoteDropdown oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.note != widget.item.note &&
-        _freeTextController.text != widget.item.note) {
-      _freeTextController.text = widget.item.note;
+        _noteController.text != widget.item.note) {
+      _noteController.text = widget.item.note;
     }
   }
 
   @override
   void dispose() {
-    _freeTextFocusNode.removeListener(_onFocusChange);
-    _freeTextFocusNode.dispose();
-    _freeTextController.dispose();
+    _noteFocusNode.removeListener(_onFocusChange);
+    _noteFocusNode.dispose();
+    _noteController.dispose();
     super.dispose();
   }
 
-  /// 自由記述欄の入力が終わった(フォーカスが外れた)タイミングで、
-  /// その文章を「各所」の候補リストに自動保存する。
-  /// 既に同じ文言が候補に存在する場合や空文字の場合は何もしない。
+  /// 入力欄のフォーカスが外れた(入力が確定した)タイミングで、
+  /// 「最近使った文章」の使用日時だけを更新する。
+  /// 定型文への自動登録は一切行わない(☆ボタンを押した時だけ登録される)。
   void _onFocusChange() {
-    if (_freeTextFocusNode.hasFocus) return; // フォーカスが当たった時は無視
+    if (_noteFocusNode.hasFocus) return; // フォーカスが当たった時は無視
     final place = widget.item.place;
     if (place.isEmpty) return;
-    final text = _freeTextController.text.trim();
+    final text = _noteController.text.trim();
     if (text.isEmpty) return;
-    final candidates = widget.provider.notesForPlace(place);
-    if (candidates.contains(text)) return;
-    final updated = [...candidates, text];
-    widget.provider.saveNotesForPlace(place, updated);
+    widget.provider.recordNoteUsed(place, text);
+  }
+
+  Future<void> _openTemplatePicker() async {
+    final place = widget.item.place;
+    final selected = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => NoteTemplatePickerScreen(place: place),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    _noteController.text = selected;
+    _noteController.selection = TextSelection.collapsed(offset: selected.length);
+    widget.provider.updateItem(widget.item.no, note: selected);
+    widget.provider.recordNoteUsed(place, selected);
+  }
+
+  Future<void> _registerAsTemplate() async {
+    final place = widget.item.place;
+    final text = _noteController.text.trim();
+    if (text.isEmpty) return;
+    await widget.provider.starNote(place, text);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('「$text」を定型文に登録しました')),
+    );
   }
 
   @override
@@ -467,43 +490,53 @@ class _NoteDropdownState extends State<_NoteDropdown> {
       );
     }
 
-    final candidates = widget.provider.notesForPlace(item.place);
-    final isCustomValue = item.note.isNotEmpty && !candidates.contains(item.note);
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        TextField(
+          controller: _noteController,
+          focusNode: _noteFocusNode,
+          maxLines: 3,
+          minLines: 1,
+          decoration: const InputDecoration(
+            labelText: '是正指示事項',
+            isDense: true,
+            hintText: '内容を入力(自由記述)',
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+          onChanged: (v) {
+            widget.provider.updateItem(item.no, note: v);
+          },
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
           children: [
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                initialValue: isCustomValue ? null : (item.note.isEmpty ? null : item.note),
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: '是正指示事項',
-                  isDense: true,
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-                hint: const Text('候補から選択'),
-                items: candidates
-                    .map((n) => DropdownMenuItem(
-                          value: n,
-                          child: Text(n, overflow: TextOverflow.ellipsis),
-                        ))
-                    .toList(),
-                onChanged: (value) {
-                  if (value == null) return;
-                  _freeTextController.text = value;
-                  widget.provider.updateItem(item.no, note: value);
-                },
+            OutlinedButton.icon(
+              onPressed: _openTemplatePicker,
+              icon: const Icon(Icons.list_alt, size: 18),
+              label: const Text('定型文から選ぶ'),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
             ),
-            const SizedBox(width: 4),
+            OutlinedButton.icon(
+              onPressed: _registerAsTemplate,
+              icon: const Icon(Icons.star_border, size: 18, color: Color(0xFFB28704)),
+              label: const Text('定型文に登録'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFB28704),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
             IconButton(
-              tooltip: '候補リストを編集',
-              icon: const Icon(Icons.edit_note, color: Color(0xFF1565C0)),
+              tooltip: '候補を管理(定型文の編集・履歴の非表示など)',
+              icon: const Icon(Icons.settings_outlined, size: 20, color: Color(0xFF1565C0)),
               onPressed: () async {
                 await Navigator.of(context).push(
                   MaterialPageRoute(
@@ -513,20 +546,6 @@ class _NoteDropdownState extends State<_NoteDropdown> {
               },
             ),
           ],
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: _freeTextController,
-          focusNode: _freeTextFocusNode,
-          maxLines: 2,
-          decoration: const InputDecoration(
-            labelText: '内容を直接編集(自由記述可・入力を終えると候補に自動保存されます)',
-            isDense: true,
-            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          ),
-          onChanged: (v) {
-            widget.provider.updateItem(item.no, note: v);
-          },
         ),
       ],
     );

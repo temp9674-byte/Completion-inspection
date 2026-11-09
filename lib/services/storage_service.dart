@@ -24,12 +24,24 @@ class StorageService {
   static Future<void> init() async {
     await Hive.initFlutter();
 
-    Hive.registerAdapter(CoverInfoAdapter());
-    Hive.registerAdapter(InspectionItemAdapter());
-    Hive.registerAdapter(DrawingPdfAdapter());
-    Hive.registerAdapter(PlaceNotesAdapter());
-    Hive.registerAdapter(InspectionProjectAdapter());
-    Hive.registerAdapter(PdfMarkerAdapter());
+    if (!Hive.isAdapterRegistered(0)) {
+      Hive.registerAdapter(CoverInfoAdapter());
+    }
+    if (!Hive.isAdapterRegistered(1)) {
+      Hive.registerAdapter(InspectionItemAdapter());
+    }
+    if (!Hive.isAdapterRegistered(2)) {
+      Hive.registerAdapter(DrawingPdfAdapter());
+    }
+    if (!Hive.isAdapterRegistered(3)) {
+      Hive.registerAdapter(PlaceNotesAdapter());
+    }
+    if (!Hive.isAdapterRegistered(4)) {
+      Hive.registerAdapter(InspectionProjectAdapter());
+    }
+    if (!Hive.isAdapterRegistered(5)) {
+      Hive.registerAdapter(PdfMarkerAdapter());
+    }
 
     projectsBox = await Hive.openBox<InspectionProject>(projectsBoxName);
     placeNotesBox = await Hive.openBox<PlaceNotes>(placeNotesBoxName);
@@ -37,12 +49,20 @@ class StorageService {
     markersBox = await Hive.openBox<PdfMarker>(markersBoxName);
     settingsBox = await Hive.openBox(settingsBoxName);
 
-    // 初回起動時: 各所ごとのデフォルト是正指示事項候補を投入
+    // 初回起動時: 各所ごとのデフォルト是正指示事項候補を投入する。
+    // アプリ標準の候補は「定型文」として最初から選べるようにしておく
+    // (isStarred: true)。これにより、初めて使うユーザーでも
+    // ［定型文から選ぶ］ボタンを押せばすぐに候補が見える状態になる。
     if (placeNotesBox.isEmpty) {
       for (final entry in kDefaultItemsByPlace.entries) {
         await placeNotesBox.put(
           entry.key,
-          PlaceNotes(place: entry.key, notes: List<String>.from(entry.value)),
+          PlaceNotes(
+            place: entry.key,
+            entries: entry.value
+                .map((text) => PlaceNoteEntry(text: text, isStarred: true))
+                .toList(),
+          ),
         );
       }
     }
@@ -61,15 +81,152 @@ class StorageService {
     }
   }
 
+  // ---- 旧API(文字列リストのみ)。新規コードからは直接使わないが、
+  // 後方互換のため残しておく。新形式(PlaceNoteEntry)の内容は変更しない。----
+
   /// 指定した各所の候補リストを取得(なければデフォルトから作成)
   static List<String> getNotesForPlace(String place) {
     final pn = placeNotesBox.get(place);
-    if (pn != null) return pn.notes;
+    if (pn != null) return pn.entries.map((e) => e.text).toList();
     return List<String>.from(kDefaultItemsByPlace[place] ?? const ['その他']);
   }
 
   static Future<void> saveNotesForPlace(String place, List<String> notes) async {
-    await placeNotesBox.put(place, PlaceNotes(place: place, notes: notes));
+    // 新形式(entries)に反映しないと、新API経由での読み出し
+    // (getNoteEntriesForPlace等)に即座に反映されないため、
+    // 既存エントリのisStarred/isHidden/lastUsedAtはテキスト一致で
+    // 可能な限り引き継ぎつつ、notesの内容でentriesを再構築する。
+    final existingByText = {
+      for (final e in getNoteEntriesForPlace(place)) e.text: e,
+    };
+    final entries = notes
+        .map((text) => existingByText[text] ?? PlaceNoteEntry(text: text))
+        .toList();
+    await _saveEntries(place, entries);
+  }
+
+  // ---- 新API(PlaceNoteEntry単位の候補管理) ----
+
+  /// 指定した各所の全エントリを取得する(旧形式データは自動的に移行される)。
+  /// 戻り値を直接書き換えても保存はされない(保存には各操作メソッドを使う)。
+  static List<PlaceNoteEntry> getNoteEntriesForPlace(String place) {
+    final pn = placeNotesBox.get(place);
+    if (pn == null) {
+      // まだ一度もこの各所の候補が保存されていない場合は、
+      // デフォルト候補を「定型文」として返す(保存はしない。
+      // 実際に使われたタイミングで初めて保存される)。
+      final defaults = kDefaultItemsByPlace[place] ?? const [];
+      return defaults
+          .map((text) => PlaceNoteEntry(text: text, isStarred: true))
+          .toList();
+    }
+    return pn.entries;
+  }
+
+  /// 「定型文」(isStarred=true)のみを取得する。
+  static List<PlaceNoteEntry> getStarredEntriesForPlace(String place) {
+    return getNoteEntriesForPlace(place).where((e) => e.isStarred).toList();
+  }
+
+  /// 「最近使った文章」(確定済み・非表示でないもの)を、使用日時の新しい順に取得する。
+  /// 定型文として登録済みかどうかは問わない(確定して使われた文章はすべて対象)。
+  static List<PlaceNoteEntry> getRecentEntriesForPlace(String place) {
+    final list = getNoteEntriesForPlace(place)
+        .where((e) => !e.isHidden && e.lastUsedAt != null)
+        .toList();
+    list.sort((a, b) => b.lastUsedAt!.compareTo(a.lastUsedAt!));
+    return list;
+  }
+
+  static Future<void> _saveEntries(String place, List<PlaceNoteEntry> entries) async {
+    await placeNotesBox.put(place, PlaceNotes(place: place, entries: entries));
+  }
+
+  /// 指定したテキストのエントリを探す(大文字小文字等はそのまま完全一致)。
+  /// 見つからなければ null。
+  static PlaceNoteEntry? _findEntry(List<PlaceNoteEntry> entries, String text) {
+    for (final e in entries) {
+      if (e.text == text) return e;
+    }
+    return null;
+  }
+
+  /// 点検リストの入力欄で文章が「確定」された(フォーカスが外れた等)タイミングで
+  /// 呼び出す。「最近使った文章」の使用日時を更新するだけで、定型文には
+  /// 自動登録しない。既存の点検記録(InspectionItem.note)には一切影響しない。
+  static Future<void> recordNoteUsed(String place, String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final entries = List<PlaceNoteEntry>.from(getNoteEntriesForPlace(place));
+    final existing = _findEntry(entries, trimmed);
+    if (existing != null) {
+      existing.lastUsedAt = DateTime.now();
+      // 以前非表示にしていても、再度自分で使った場合は履歴に戻す
+      existing.isHidden = false;
+    } else {
+      entries.add(PlaceNoteEntry(text: trimmed, lastUsedAt: DateTime.now()));
+    }
+    await _saveEntries(place, entries);
+  }
+
+  /// 文章を「定型文」として登録する(☆を付ける)。同じ文章が既に存在する
+  /// 場合は isStarred を true にするだけ(重複登録はしない)。
+  static Future<void> starNote(String place, String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final entries = List<PlaceNoteEntry>.from(getNoteEntriesForPlace(place));
+    final existing = _findEntry(entries, trimmed);
+    if (existing != null) {
+      existing.isStarred = true;
+    } else {
+      entries.add(PlaceNoteEntry(text: trimmed, isStarred: true));
+    }
+    await _saveEntries(place, entries);
+  }
+
+  /// 定型文の登録を解除する(☆を外す)。文章自体は履歴に残る。
+  static Future<void> unstarNote(String place, String text) async {
+    final entries = List<PlaceNoteEntry>.from(getNoteEntriesForPlace(place));
+    final existing = _findEntry(entries, text);
+    if (existing == null) return;
+    existing.isStarred = false;
+    await _saveEntries(place, entries);
+  }
+
+  /// 定型文の文章そのものを編集する(テキストを書き換える)。
+  /// 既存の点検記録(InspectionItem.note)は独立したコピーのため影響を受けない。
+  static Future<void> editStarredNoteText(
+    String place,
+    String oldText,
+    String newText,
+  ) async {
+    final trimmedNew = newText.trim();
+    if (trimmedNew.isEmpty || trimmedNew == oldText) return;
+    final entries = List<PlaceNoteEntry>.from(getNoteEntriesForPlace(place));
+    final existing = _findEntry(entries, oldText);
+    if (existing == null) return;
+    // 編集後の文章が既に別エントリとして存在する場合は重複させず、
+    // そちらを定型文として扱い、元のエントリは削除する。
+    final duplicate = _findEntry(entries, trimmedNew);
+    if (duplicate != null && duplicate != existing) {
+      duplicate.isStarred = true;
+      entries.remove(existing);
+    } else {
+      existing.text = trimmedNew;
+    }
+    await _saveEntries(place, entries);
+  }
+
+  /// 履歴(最近使った文章)から複数の候補をまとめて非表示にする。
+  /// 非表示にしても文章・定型文登録状態は保持される(完全削除ではない)。
+  static Future<void> hideNotes(String place, List<String> texts) async {
+    if (texts.isEmpty) return;
+    final targets = texts.toSet();
+    final entries = List<PlaceNoteEntry>.from(getNoteEntriesForPlace(place));
+    for (final e in entries) {
+      if (targets.contains(e.text)) e.isHidden = true;
+    }
+    await _saveEntries(place, entries);
   }
 
   /// 「各所」の選択肢一覧を取得(なければデフォルトを返す)

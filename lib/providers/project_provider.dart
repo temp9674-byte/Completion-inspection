@@ -5,6 +5,7 @@ import '../models/inspection_project.dart';
 import '../models/inspection_item.dart';
 import '../models/drawing_pdf.dart';
 import '../models/pdf_marker.dart';
+import '../models/place_notes.dart';
 import '../services/storage_service.dart';
 import '../services/pdf_service.dart';
 import '../services/excel_template_service.dart';
@@ -351,13 +352,65 @@ class ProjectProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- 各所ごとの是正指示事項カスタムリスト ----
+  // ---- 各所ごとの是正指示事項カスタムリスト(旧API・後方互換用) ----
   List<String> notesForPlace(String place) {
     return StorageService.getNotesForPlace(place);
   }
 
   Future<void> saveNotesForPlace(String place, List<String> notes) async {
     await StorageService.saveNotesForPlace(place, notes);
+    notifyListeners();
+  }
+
+  // ---- 各所ごとの是正指示事項候補(新API: 定型文・履歴・非表示) ----
+
+  /// 「定型文」一覧(☆登録済みの候補)を取得する。
+  List<PlaceNoteEntry> starredNotesForPlace(String place) {
+    return StorageService.getStarredEntriesForPlace(place);
+  }
+
+  /// 「最近使った文章」一覧(確定済み・非表示でないもの、新しい順)を取得する。
+  List<PlaceNoteEntry> recentNotesForPlace(String place) {
+    return StorageService.getRecentEntriesForPlace(place);
+  }
+
+  /// 指定した各所の全エントリ(定型文・履歴・非表示すべて含む)を取得する。
+  /// 候補管理画面で「過去の入力履歴」をすべて見せるために使う。
+  /// 既存データは一切削除されないため、ここには古いデータ(移行済みの
+  /// 旧形式データなど)もすべて含まれる。
+  List<PlaceNoteEntry> allNotesForPlace(String place) {
+    return StorageService.getNoteEntriesForPlace(place);
+  }
+
+  /// 点検リストの入力欄で文章が確定された(フォーカスが外れた等)タイミングで
+  /// 呼び出す。定型文への自動登録は行わず、「最近使った文章」の使用日時のみ
+  /// 更新する。
+  Future<void> recordNoteUsed(String place, String text) async {
+    await StorageService.recordNoteUsed(place, text);
+    notifyListeners();
+  }
+
+  /// 文章を「定型文」として登録する(☆を付ける。同じ文章は重複登録しない)。
+  Future<void> starNote(String place, String text) async {
+    await StorageService.starNote(place, text);
+    notifyListeners();
+  }
+
+  /// 定型文の登録を解除する(☆を外す。文章自体は履歴に残る)。
+  Future<void> unstarNote(String place, String text) async {
+    await StorageService.unstarNote(place, text);
+    notifyListeners();
+  }
+
+  /// 定型文の文章そのものを編集する。
+  Future<void> editStarredNoteText(String place, String oldText, String newText) async {
+    await StorageService.editStarredNoteText(place, oldText, newText);
+    notifyListeners();
+  }
+
+  /// 履歴(最近使った文章)から複数の候補をまとめて非表示にする。
+  Future<void> hideNotes(String place, List<String> texts) async {
+    await StorageService.hideNotes(place, texts);
     notifyListeners();
   }
 
