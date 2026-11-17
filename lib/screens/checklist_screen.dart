@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/inspection_item.dart';
-import '../models/inspection_project.dart';
 import '../providers/project_provider.dart';
 import '../services/excel_template_service.dart';
+import '../widgets/confirm_delete_dialog.dart';
 import 'note_list_editor_screen.dart';
 import 'note_template_picker_screen.dart';
 import 'place_list_editor_screen.dart';
@@ -119,6 +119,17 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
             tooltip: '入力中の最後の行へ移動',
             icon: const Icon(Icons.vertical_align_bottom),
             onPressed: _jumpToLastEntry,
+          ),
+          IconButton(
+            tooltip: '定型文を管理',
+            icon: const Icon(Icons.star_outline),
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const NoteListEditorScreen(),
+                ),
+              );
+            },
           ),
           IconButton(
             tooltip: '「各所」を編集',
@@ -258,8 +269,6 @@ class _ChecklistItemCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.read<ProjectProvider>();
     final hasPlace = item.place.isNotEmpty;
-    // 元のExcelフォーマットの標準50件は削除不可。追加した項目のみ削除できる。
-    final isRemovable = item.no > kDefaultItemCount;
 
     return Card(
       child: Padding(
@@ -291,33 +300,24 @@ class _ChecklistItemCard extends StatelessWidget {
                 Expanded(
                   child: _PlaceDropdown(item: item),
                 ),
-                if (isRemovable)
-                  IconButton(
-                    tooltip: 'この項目を削除',
-                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                    onPressed: () async {
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (context) => AlertDialog(
-                          title: const Text('削除確認'),
-                          content: Text('項目No.${item.no}を削除しますか?\n(以降の項目の番号が詰められます)'),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(context, false),
-                              child: const Text('キャンセル'),
-                            ),
-                            ElevatedButton(
-                              onPressed: () => Navigator.pop(context, true),
-                              child: const Text('削除'),
-                            ),
-                          ],
-                        ),
+                IconButton(
+                  tooltip: 'この項目を削除',
+                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                  onPressed: () async {
+                    final ok = await showDeleteConfirmDialog(
+                      context,
+                      title: '削除確認',
+                      content: 'この項目を削除しますか?入力した内容は元に戻せません。',
+                    );
+                    if (ok && context.mounted) {
+                      await runDeleteWithFeedback(
+                        context,
+                        action: () => provider.removeItem(item.no),
+                        successMessage: '項目を削除しました',
                       );
-                      if (ok == true && context.mounted) {
-                        await provider.removeItem(item.no);
-                      }
-                    },
-                  ),
+                    }
+                  },
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -413,7 +413,11 @@ class _NoteDropdownState extends State<_NoteDropdown> {
     super.initState();
     _noteController = TextEditingController(text: widget.item.note);
     _noteFocusNode.addListener(_onFocusChange);
+    // 「定型文に登録」ボタンの有効/無効(空欄かどうか)を即時反映するため監視する
+    _noteController.addListener(_onTextChanged);
   }
+
+  void _onTextChanged() => setState(() {});
 
   @override
   void didUpdateWidget(covariant _NoteDropdown oldWidget) {
@@ -428,6 +432,7 @@ class _NoteDropdownState extends State<_NoteDropdown> {
   void dispose() {
     _noteFocusNode.removeListener(_onFocusChange);
     _noteFocusNode.dispose();
+    _noteController.removeListener(_onTextChanged);
     _noteController.dispose();
     super.dispose();
   }
@@ -462,10 +467,14 @@ class _NoteDropdownState extends State<_NoteDropdown> {
     final place = widget.item.place;
     final text = _noteController.text.trim();
     if (text.isEmpty) return;
-    await widget.provider.starNote(place, text);
+    final added = await widget.provider.starNote(place, text);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('「$text」を定型文に登録しました')),
+      SnackBar(
+        content: Text(
+          added ? '定型文に登録しました' : 'この文章は既に「$place」の定型文に登録されています',
+        ),
+      ),
     );
   }
 
@@ -524,11 +533,12 @@ class _NoteDropdownState extends State<_NoteDropdown> {
               ),
             ),
             OutlinedButton.icon(
-              onPressed: _registerAsTemplate,
+              onPressed: _noteController.text.trim().isEmpty ? null : _registerAsTemplate,
               icon: const Icon(Icons.star_border, size: 18, color: Color(0xFFB28704)),
               label: const Text('定型文に登録'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: const Color(0xFFB28704),
+                disabledForegroundColor: Colors.grey.shade400,
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,

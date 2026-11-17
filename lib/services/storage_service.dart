@@ -151,9 +151,17 @@ class StorageService {
     return null;
   }
 
+  /// 各所ごとに保持する「履歴」(最近使った文章)の最大件数。
+  /// これを超える古いものは自動的に削除(定型文登録済みのものは履歴からの
+  /// 除外のみ。定型文自体は消さない)される。
+  static const int maxHistoryEntriesPerPlace = 10;
+
   /// 点検リストの入力欄で文章が「確定」された(フォーカスが外れた等)タイミングで
   /// 呼び出す。「最近使った文章」の使用日時を更新するだけで、定型文には
   /// 自動登録しない。既存の点検記録(InspectionItem.note)には一切影響しない。
+  /// 履歴は新しい順に最大[maxHistoryEntriesPerPlace]件までとし、同内容は
+  /// 1件にまとめ、古いものから自動的に削除する(定型文登録済みのものは
+  /// 履歴から外れるだけで、定型文としては残る)。
   static Future<void> recordNoteUsed(String place, String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
@@ -166,21 +174,73 @@ class StorageService {
     } else {
       entries.add(PlaceNoteEntry(text: trimmed, lastUsedAt: DateTime.now()));
     }
+    _trimHistory(entries);
     await _saveEntries(place, entries);
+  }
+
+  /// 履歴(非表示でなく使用日時を持つエントリ)が[maxHistoryEntriesPerPlace]件を
+  /// 超える場合、古いものから「履歴」としての扱いを外す。定型文(isStarred)で
+  /// あれば使用日時だけ消して定型文としては残し、定型文でなければエントリ
+  /// 自体を削除する(※点検記録InspectionItem.noteには一切影響しない)。
+  static void _trimHistory(List<PlaceNoteEntry> entries) {
+    final history = entries
+        .where((e) => !e.isHidden && e.lastUsedAt != null)
+        .toList()
+      ..sort((a, b) => b.lastUsedAt!.compareTo(a.lastUsedAt!));
+    if (history.length <= maxHistoryEntriesPerPlace) return;
+    final overflow = history.sublist(maxHistoryEntriesPerPlace);
+    for (final e in overflow) {
+      if (e.isStarred) {
+        e.lastUsedAt = null;
+      } else {
+        entries.remove(e);
+      }
+    }
   }
 
   /// 文章を「定型文」として登録する(☆を付ける)。同じ文章が既に存在する
   /// 場合は isStarred を true にするだけ(重複登録はしない)。
-  static Future<void> starNote(String place, String text) async {
+  /// 戻り値: 新たに登録された場合は true、既に定型文として登録済み
+  /// (重複)だった場合は false。
+  static Future<bool> starNote(String place, String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty) return false;
     final entries = List<PlaceNoteEntry>.from(getNoteEntriesForPlace(place));
     final existing = _findEntry(entries, trimmed);
     if (existing != null) {
+      if (existing.isStarred) {
+        // 既に同じ各所に同じ文章が定型文登録済み: 重複登録しない
+        return false;
+      }
       existing.isStarred = true;
     } else {
       entries.add(PlaceNoteEntry(text: trimmed, isStarred: true));
     }
+    await _saveEntries(place, entries);
+    return true;
+  }
+
+  /// 定型文の並び順を1つ上下に入れ替える(定型文一覧内での並び替えのみ、
+  /// 履歴や点検記録には影響しない)。
+  static Future<void> reorderStarredNote(
+    String place,
+    String text, {
+    required bool moveUp,
+  }) async {
+    final entries = List<PlaceNoteEntry>.from(getNoteEntriesForPlace(place));
+    final starredIndices = <int>[
+      for (var i = 0; i < entries.length; i++)
+        if (entries[i].isStarred) i,
+    ];
+    final pos = starredIndices.indexWhere((idx) => entries[idx].text == text);
+    if (pos == -1) return;
+    final targetPos = moveUp ? pos - 1 : pos + 1;
+    if (targetPos < 0 || targetPos >= starredIndices.length) return;
+    final i1 = starredIndices[pos];
+    final i2 = starredIndices[targetPos];
+    final tmp = entries[i1];
+    entries[i1] = entries[i2];
+    entries[i2] = tmp;
     await _saveEntries(place, entries);
   }
 

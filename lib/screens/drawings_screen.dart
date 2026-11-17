@@ -6,6 +6,7 @@ import 'package:pdfx/pdfx.dart';
 import '../providers/project_provider.dart';
 import '../models/drawing_pdf.dart';
 import '../models/pdf_marker.dart';
+import '../widgets/confirm_delete_dialog.dart';
 import '../widgets/marker_annotated_image.dart';
 import '../widgets/meter_info_overlay.dart';
 
@@ -194,6 +195,84 @@ class DrawingsScreen extends StatelessWidget {
             ),
     );
   }
+}
+
+/// 図面・写真上に配置したマーカー一覧をボトムシートで表示する。
+/// 各マーカーに「✕」の削除ボタンを置き、確認ダイアログを経て削除する。
+/// 削除しても残りのマーカーの番号は振り直さず欠番のままとし、
+/// 次に追加するマーカーは最大番号+1になる(ProjectProvider.nextMarkerNumber参照)。
+void showMarkerListSheet(BuildContext context, ProjectProvider provider, String pdfId) {
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      return DraggableScrollableSheet(
+        initialChildSize: 0.5,
+        minChildSize: 0.3,
+        maxChildSize: 0.9,
+        expand: false,
+        builder: (context, scrollController) {
+          return Consumer<ProjectProvider>(
+            builder: (context, p, _) {
+              final markers = p.markersForPdf(pdfId);
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Text(
+                      'マーカー一覧(${markers.length}件)',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: markers.isEmpty
+                        ? const Center(child: Text('マーカーがありません'))
+                        : ListView.builder(
+                            controller: scrollController,
+                            itemCount: markers.length,
+                            itemBuilder: (context, index) {
+                              final m = markers[index];
+                              return ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor: Color(m.colorValue),
+                                  child: m.markerType == 0
+                                      ? Text(
+                                          '${m.number}',
+                                          style: const TextStyle(color: Colors.white, fontSize: 12),
+                                        )
+                                      : const Icon(Icons.push_pin, color: Colors.white, size: 16),
+                                ),
+                                title: Text('${m.pageNumber}ページ目'),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.close, color: Colors.redAccent),
+                                  tooltip: '削除',
+                                  onPressed: () async {
+                                    final ok = await showDeleteConfirmDialog(
+                                      context,
+                                      title: '削除確認',
+                                      content: 'このマーカーを削除しますか?',
+                                    );
+                                    if (!ok || !context.mounted) return;
+                                    await runDeleteWithFeedback(
+                                      context,
+                                      action: () => p.removeMarker(m.id),
+                                      successMessage: 'マーカーを削除しました',
+                                    );
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    },
+  );
 }
 
 /// AppBarに表示する「水道・電気メーター№の表示位置」設定ボタン。
@@ -702,6 +781,22 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
     }
   }
 
+  Future<void> _deleteThisDrawing(ProjectProvider provider) async {
+    final ok = await showDeleteConfirmDialog(
+      context,
+      title: 'この図面・写真を削除',
+      content: 'この図面・写真を削除しますか?付けたマーカーも一緒に削除されます。',
+    );
+    if (!ok || !mounted) return;
+    final navigator = Navigator.of(context);
+    await runDeleteWithFeedback(
+      context,
+      action: () => provider.removePdf(widget.pdf.id),
+      successMessage: '図面・写真を削除しました',
+    );
+    if (mounted) navigator.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProjectProvider>();
@@ -711,6 +806,11 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
       appBar: AppBar(
         title: Text(widget.pdf.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          IconButton(
+            tooltip: 'マーカー一覧',
+            icon: const Icon(Icons.list_alt),
+            onPressed: () => showMarkerListSheet(context, provider, widget.pdf.id),
+          ),
           MeterPositionMenuButton(
             hasPosition: widget.pdf.hasMeterInfoPosition,
             placementMode: _meterPlacementMode,
@@ -728,6 +828,11 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
                 );
               }
             },
+          ),
+          IconButton(
+            tooltip: 'この図面・写真を削除',
+            icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            onPressed: () => _deleteThisDrawing(provider),
           ),
         ],
       ),
@@ -946,6 +1051,22 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
     }
   }
 
+  Future<void> _deleteThisDrawing(ProjectProvider provider) async {
+    final ok = await showDeleteConfirmDialog(
+      context,
+      title: 'この図面・写真を削除',
+      content: 'この図面・写真を削除しますか?付けたマーカーも一緒に削除されます。',
+    );
+    if (!ok || !mounted) return;
+    final navigator = Navigator.of(context);
+    await runDeleteWithFeedback(
+      context,
+      action: () => provider.removePdf(widget.drawing.id),
+      successMessage: '図面・写真を削除しました',
+    );
+    if (mounted) navigator.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProjectProvider>();
@@ -960,6 +1081,11 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
       appBar: AppBar(
         title: Text(widget.drawing.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          IconButton(
+            tooltip: 'マーカー一覧',
+            icon: const Icon(Icons.list_alt),
+            onPressed: () => showMarkerListSheet(context, provider, widget.drawing.id),
+          ),
           MeterPositionMenuButton(
             hasPosition: widget.drawing.hasMeterInfoPosition,
             placementMode: _meterPlacementMode,
@@ -977,6 +1103,11 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
                 );
               }
             },
+          ),
+          IconButton(
+            tooltip: 'この図面・写真を削除',
+            icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            onPressed: () => _deleteThisDrawing(provider),
           ),
         ],
       ),

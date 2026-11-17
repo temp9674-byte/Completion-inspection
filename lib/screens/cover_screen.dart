@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/project_provider.dart';
+import '../widgets/confirm_delete_dialog.dart';
 import 'home_shell.dart';
 import 'manual_screen.dart';
 
@@ -163,6 +164,40 @@ class CoverScreen extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final name = cover.constructionName.trim().isEmpty
+                  ? provider.current.title
+                  : cover.constructionName.trim();
+              final ok = await showDeleteConfirmDialog(
+                context,
+                title: '案件の削除',
+                content:
+                    '案件「$name」を削除しますか?表紙・点検項目・図面のすべてが削除され、元に戻せません。',
+              );
+              if (!ok || !context.mounted) return;
+              final projectProvider = context.read<ProjectProvider>();
+              final messenger = ScaffoldMessenger.of(context);
+              final id = provider.current.id;
+              try {
+                await projectProvider.deleteProject(id);
+                messenger.showSnackBar(
+                  const SnackBar(content: Text('案件を削除しました')),
+                );
+              } catch (e) {
+                messenger.showSnackBar(
+                  SnackBar(content: Text('削除に失敗しました: $e'), backgroundColor: Colors.redAccent),
+                );
+              }
+            },
+            icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            label: const Text('案件を削除', style: TextStyle(color: Colors.redAccent)),
+            style: OutlinedButton.styleFrom(
+              side: const BorderSide(color: Colors.redAccent),
+              minimumSize: const Size(double.infinity, 44),
             ),
           ),
         ],

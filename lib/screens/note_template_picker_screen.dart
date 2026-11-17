@@ -11,6 +11,14 @@ class NoteTemplatePickerScreen extends StatelessWidget {
   final String place;
   const NoteTemplatePickerScreen({super.key, required this.place});
 
+  Future<void> _registerFromHistory(BuildContext context, ProjectProvider provider, String text) async {
+    final added = await provider.starNote(place, text);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(added ? '定型文に登録しました' : 'この文章は既に登録されています')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProjectProvider>();
@@ -44,7 +52,7 @@ class NoteTemplatePickerScreen extends StatelessWidget {
           _SectionHeader(
             icon: Icons.history,
             color: Colors.blueGrey,
-            title: '最近使った文章',
+            title: '最近の入力(履歴)',
           ),
           if (recent.isEmpty)
             const _EmptyHint(text: 'まだ使用履歴がありません。\n入力した文章を確定すると、ここに表示されます。')
@@ -55,6 +63,13 @@ class NoteTemplatePickerScreen extends StatelessWidget {
                 icon: Icons.history,
                 iconColor: Colors.blueGrey,
                 onTap: () => Navigator.pop(context, e.text),
+                trailing: e.isStarred
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.star_border, size: 20),
+                        tooltip: '定型文に登録',
+                        onPressed: () => _registerFromHistory(context, provider, e.text),
+                      ),
               ),
             ),
         ],
@@ -112,11 +127,13 @@ class _NoteTile extends StatelessWidget {
   final IconData icon;
   final Color iconColor;
   final VoidCallback onTap;
+  final Widget? trailing;
   const _NoteTile({
     required this.entry,
     required this.icon,
     required this.iconColor,
     required this.onTap,
+    this.trailing,
   });
 
   @override
@@ -125,6 +142,7 @@ class _NoteTile extends StatelessWidget {
       dense: true,
       leading: Icon(icon, size: 18, color: iconColor),
       title: Text(entry.text),
+      trailing: trailing,
       onTap: onTap,
     );
   }

@@ -85,7 +85,23 @@ class ProjectProvider extends ChangeNotifier {
     return project;
   }
 
+  /// 指定した案件を削除する。表紙・点検項目だけでなく、その案件に紐づく
+  /// 図面・写真(DrawingPdf)、図面に付けたマーカー(PdfMarker)もすべて
+  /// あわせて削除する(画像データもDrawingPdf.bytesごと削除される)。
   Future<void> deleteProject(String id) async {
+    final target = StorageService.projectsBox.get(id);
+    if (target != null) {
+      for (final pdfId in List<String>.from(target.pdfIds)) {
+        final markerKeys = StorageService.markersBox.values
+            .where((m) => m.pdfId == pdfId)
+            .map((m) => m.id)
+            .toList();
+        for (final key in markerKeys) {
+          await StorageService.markersBox.delete(key);
+        }
+        await StorageService.drawingsBox.delete(pdfId);
+      }
+    }
     await StorageService.projectsBox.delete(id);
     final list = StorageService.projectsBox.values.toList();
     if (list.isEmpty) {
@@ -391,8 +407,16 @@ class ProjectProvider extends ChangeNotifier {
   }
 
   /// 文章を「定型文」として登録する(☆を付ける。同じ文章は重複登録しない)。
-  Future<void> starNote(String place, String text) async {
-    await StorageService.starNote(place, text);
+  /// 戻り値: 新規登録ならtrue、既に登録済み(重複)ならfalse。
+  Future<bool> starNote(String place, String text) async {
+    final added = await StorageService.starNote(place, text);
+    notifyListeners();
+    return added;
+  }
+
+  /// 定型文の並び順を1つ上下に入れ替える。
+  Future<void> reorderStarredNote(String place, String text, {required bool moveUp}) async {
+    await StorageService.reorderStarredNote(place, text, moveUp: moveUp);
     notifyListeners();
   }
 

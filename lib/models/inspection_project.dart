@@ -48,11 +48,17 @@ class InspectionProject extends HiveObject {
     items.add(InspectionItem(no: nextNo));
   }
 
-  /// 指定したNo.の項目を削除し、以降のNo.を詰め直す
+  /// 指定したNo.の項目を削除し、以降のNo.を詰め直す。
+  /// 削除後も一覧が最低[kDefaultItemCount]行表示されるよう、
+  /// 末尾に空の項目を補ってNo.を振り直す(消えるのは入力内容とその行の
+  /// 位置のみで、他の項目・他の案件には影響しない)。
   void removeItem(int no) {
     items.removeWhere((e) => e.no == no);
     for (var i = 0; i < items.length; i++) {
       items[i].no = i + 1;
+    }
+    while (items.length < kDefaultItemCount) {
+      items.add(InspectionItem(no: items.length + 1));
     }
   }
 

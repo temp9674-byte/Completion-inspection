@@ -119,6 +119,56 @@ void main() {
       expect(notes, contains('旧API経由の候補'));
     });
 
+    test('starNoteは新規登録でtrue、既に登録済みの重複登録ではfalseを返す', () async {
+      final first = await StorageService.starNote('外', '重複チェック文章');
+      final second = await StorageService.starNote('外', '重複チェック文章');
+      expect(first, isTrue);
+      expect(second, isFalse);
+
+      final starred = StorageService.getStarredEntriesForPlace('外');
+      final matches = starred.where((e) => e.text == '重複チェック文章').toList();
+      expect(matches.length, 1);
+    });
+
+    test('reorderStarredNoteで定型文の並び順を上下に入れ替えられる', () async {
+      await StorageService.starNote('外', '並び替えA');
+      await StorageService.starNote('外', '並び替えB');
+      final before = StorageService.getStarredEntriesForPlace('外');
+      final idxA = before.indexWhere((e) => e.text == '並び替えA');
+      final idxB = before.indexWhere((e) => e.text == '並び替えB');
+      expect(idxA, lessThan(idxB));
+
+      await StorageService.reorderStarredNote('外', '並び替えB', moveUp: true);
+      final after = StorageService.getStarredEntriesForPlace('外');
+      final newIdxA = after.indexWhere((e) => e.text == '並び替えA');
+      final newIdxB = after.indexWhere((e) => e.text == '並び替えB');
+      expect(newIdxB, lessThan(newIdxA));
+    });
+
+    test('履歴は各所ごとに新しい順で最大10件まで(超過分は定型文でなければ削除される)', () async {
+      for (var i = 1; i <= 12; i++) {
+        await StorageService.recordNoteUsed('UB', '履歴文章$i');
+        await Future.delayed(const Duration(milliseconds: 2));
+      }
+      final recent = StorageService.getRecentEntriesForPlace('UB');
+      expect(recent.length, StorageService.maxHistoryEntriesPerPlace);
+      // 新しいものが残り、一番古い2件(履歴文章1, 2)は消えている
+      expect(recent.any((e) => e.text == '履歴文章12'), isTrue);
+      expect(recent.any((e) => e.text == '履歴文章1'), isFalse);
+      expect(recent.any((e) => e.text == '履歴文章2'), isFalse);
+    });
+
+    test('履歴が10件を超えても、定型文登録済みの文章は定型文として残る(履歴からのみ外れる)', () async {
+      await StorageService.starNote('洋1', '定型文として残るはず');
+      await StorageService.recordNoteUsed('洋1', '定型文として残るはず');
+      for (var i = 1; i <= 10; i++) {
+        await StorageService.recordNoteUsed('洋1', '新しい履歴$i');
+        await Future.delayed(const Duration(milliseconds: 2));
+      }
+      final starred = StorageService.getStarredEntriesForPlace('洋1');
+      expect(starred.any((e) => e.text == '定型文として残るはず'), isTrue);
+    });
+
     test('点検記録(PlaceNotesとは無関係のprojectsBox)は候補操作の影響を受けない', () async {
       final project = StorageService.projectsBox.values.first;
       final originalNoteCount = project.items.length;
