@@ -48,6 +48,62 @@ class InspectionProject extends HiveObject {
     items.add(InspectionItem(no: nextNo));
   }
 
+  /// 指定したNo.の行の直後に空の行を1件挿入する。
+  /// 挿入する行の内容(箇所・是正指示事項)は空で、既存の行の内容はすべて
+  /// そのまま維持される(位置だけがずれる)。
+  ///
+  /// 行の総数の扱い:
+  /// - 入力済み(箇所または是正指示事項が入っている)の行が[kDefaultItemCount]
+  ///   件未満のときは、末尾付近にある空行を1つ減らして総数を変えないようにする
+  ///   (結果的に総数は変わらない)。
+  /// - 入力済みの行がすでに[kDefaultItemCount]件以上あるとき(=空行で
+  ///   吸収できないとき)は、挿入した分だけ総数が増える。
+  ///
+  /// 挿入後はNo.を1から振り直す。
+  void insertItemAfter(int no) {
+    final idx = items.indexWhere((e) => e.no == no);
+    if (idx == -1) return;
+
+    final filledCount = items
+        .where((e) => e.place.isNotEmpty || e.note.isNotEmpty)
+        .length;
+    final shouldCompact = filledCount < kDefaultItemCount;
+
+    final newItem = InspectionItem(no: 0);
+    items.insert(idx + 1, newItem);
+
+    if (shouldCompact) {
+      // 新しく挿入した行自体は対象外にして、末尾側から空行(箇所・是正指示事項
+      // とも未入力の行)を1つ探して削除し、総数を変えないようにする。
+      for (var i = items.length - 1; i >= 0; i--) {
+        final e = items[i];
+        if (!identical(e, newItem) && e.place.isEmpty && e.note.isEmpty) {
+          items.removeAt(i);
+          break;
+        }
+      }
+    }
+
+    for (var i = 0; i < items.length; i++) {
+      items[i].no = i + 1;
+    }
+  }
+
+  /// No.が[noA]の行と[noB]の行を入れ替える(内容を丸ごと交換し、No.を振り直す)。
+  /// 「入力済みのみ表示」フィルターなどで、画面上の隣の行と実際の配列上の
+  /// 隣が異なる場合でも正しく入れ替えられるよう、No.を指定して操作する。
+  void swapItems(int noA, int noB) {
+    final idxA = items.indexWhere((e) => e.no == noA);
+    final idxB = items.indexWhere((e) => e.no == noB);
+    if (idxA == -1 || idxB == -1) return;
+    final tmp = items[idxA];
+    items[idxA] = items[idxB];
+    items[idxB] = tmp;
+    for (var i = 0; i < items.length; i++) {
+      items[i].no = i + 1;
+    }
+  }
+
   /// 指定したNo.の項目を削除し、以降のNo.を詰め直す。
   /// 削除後も一覧が最低[kDefaultItemCount]行表示されるよう、
   /// 末尾に空の項目を補ってNo.を振り直す(消えるのは入力内容とその行の

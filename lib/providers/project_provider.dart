@@ -161,6 +161,21 @@ class ProjectProvider extends ChangeNotifier {
     await _touchAndSave();
   }
 
+  /// 指定したNo.の行の直後に空行を1件挿入する(No.は自動的に振り直される)。
+  Future<void> insertItemAfter(int no) async {
+    _current.insertItemAfter(no);
+    await _touchAndSave();
+  }
+
+  /// No.が[noA]の行と[noB]の行を入れ替える(内容を丸ごと交換し、No.は
+  /// 自動的に振り直される)。呼び出し側(一覧の表示順)で「1つ上/下」の
+  /// 行のNo.を渡すことで、フィルター表示中でも画面上の隣の行と正しく
+  /// 入れ替えられるようにする。
+  Future<void> swapItems(int noA, int noB) async {
+    _current.swapItems(noA, noB);
+    await _touchAndSave();
+  }
+
   // ---- PDF管理 ----
   /// PDFを選択して追加する。サイズ上限を超えてスキップされたファイル名を返す。
   Future<List<String>> pickAndAddPdfs() async {
@@ -415,7 +430,11 @@ class ProjectProvider extends ChangeNotifier {
   }
 
   /// 定型文の並び順を1つ上下に入れ替える。
-  Future<void> reorderStarredNote(String place, String text, {required bool moveUp}) async {
+  Future<void> reorderStarredNote(
+    String place,
+    String text, {
+    required bool moveUp,
+  }) async {
     await StorageService.reorderStarredNote(place, text, moveUp: moveUp);
     notifyListeners();
   }
@@ -427,7 +446,11 @@ class ProjectProvider extends ChangeNotifier {
   }
 
   /// 定型文の文章そのものを編集する。
-  Future<void> editStarredNoteText(String place, String oldText, String newText) async {
+  Future<void> editStarredNoteText(
+    String place,
+    String oldText,
+    String newText,
+  ) async {
     await StorageService.editStarredNoteText(place, oldText, newText);
     notifyListeners();
   }

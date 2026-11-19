@@ -125,9 +125,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
             icon: const Icon(Icons.star_outline),
             onPressed: () async {
               await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const NoteListEditorScreen(),
-                ),
+                MaterialPageRoute(builder: (_) => const NoteListEditorScreen()),
               );
             },
           ),
@@ -144,7 +142,9 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           ),
           IconButton(
             tooltip: _onlyFilled ? 'すべて表示' : '入力済みのみ表示',
-            icon: Icon(_onlyFilled ? Icons.filter_alt : Icons.filter_alt_outlined),
+            icon: Icon(
+              _onlyFilled ? Icons.filter_alt : Icons.filter_alt_outlined,
+            ),
             onPressed: () => setState(() => _onlyFilled = !_onlyFilled),
           ),
         ],
@@ -176,7 +176,11 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Row(
               children: [
-                const Icon(Icons.info_outline, size: 18, color: Color(0xFF1565C0)),
+                const Icon(
+                  Icons.info_outline,
+                  size: 18,
+                  color: Color(0xFF1565C0),
+                ),
                 const SizedBox(width: 6),
                 Text(
                   '入力済み $filledCount / ${items.length} 件',
@@ -225,15 +229,24 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
                         : Center(
                             child: Text(
                               '項目数の上限(${ExcelTemplateService.maxItemCount}件)に達しました',
-                              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                              style: TextStyle(
+                                color: Colors.grey.shade600,
+                                fontSize: 12,
+                              ),
                             ),
                           ),
                   );
                 }
                 final item = filtered[index];
+                final prevNo = index > 0 ? filtered[index - 1].no : null;
+                final nextNo = index < filtered.length - 1
+                    ? filtered[index + 1].no
+                    : null;
                 return _ChecklistItemCard(
                   key: _keyForNo(item.no),
                   item: item,
+                  prevNo: prevNo,
+                  nextNo: nextNo,
                 );
               },
             ),
@@ -246,7 +259,17 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
 
 class _ChecklistItemCard extends StatelessWidget {
   final InspectionItem item;
-  const _ChecklistItemCard({super.key, required this.item});
+  // 画面上での表示順における1つ上/下の行のNo.(フィルター表示中でも画面上の
+  // 隣と正しく入れ替えられるよう、フィルター後のリストから渡される)。
+  // 端の行や、フィルターで隣が無い場合はnull。
+  final int? prevNo;
+  final int? nextNo;
+  const _ChecklistItemCard({
+    super.key,
+    required this.item,
+    this.prevNo,
+    this.nextNo,
+  });
 
   Color _placeColor(String place) {
     const colors = {
@@ -292,31 +315,72 @@ class _ChecklistItemCard extends StatelessWidget {
                     '${item.no}',
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: hasPlace ? _placeColor(item.place) : Colors.grey.shade600,
+                      color: hasPlace
+                          ? _placeColor(item.place)
+                          : Colors.grey.shade600,
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
-                Expanded(
-                  child: _PlaceDropdown(item: item),
+                Expanded(child: _PlaceDropdown(item: item)),
+                IconButton(
+                  tooltip: '上の行と入れ替え',
+                  icon: const Icon(Icons.arrow_upward),
+                  onPressed: prevNo == null
+                      ? null
+                      : () => provider.swapItems(item.no, prevNo!),
                 ),
                 IconButton(
-                  tooltip: 'この項目を削除',
-                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                  onPressed: () async {
-                    final ok = await showDeleteConfirmDialog(
-                      context,
-                      title: '削除確認',
-                      content: 'この項目を削除しますか?入力した内容は元に戻せません。',
-                    );
-                    if (ok && context.mounted) {
-                      await runDeleteWithFeedback(
-                        context,
-                        action: () => provider.removeItem(item.no),
-                        successMessage: '項目を削除しました',
+                  tooltip: '下の行と入れ替え',
+                  icon: const Icon(Icons.arrow_downward),
+                  onPressed: nextNo == null
+                      ? null
+                      : () => provider.swapItems(item.no, nextNo!),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'その他の操作',
+                  icon: const Icon(Icons.more_vert),
+                  onSelected: (value) async {
+                    if (value == 'insert') {
+                      await provider.insertItemAfter(item.no);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('この行の下に空行を挿入しました')),
                       );
+                    } else if (value == 'delete') {
+                      final ok = await showDeleteConfirmDialog(
+                        context,
+                        title: '削除確認',
+                        content: 'この項目を削除しますか?入力した内容は元に戻せません。',
+                      );
+                      if (ok && context.mounted) {
+                        await runDeleteWithFeedback(
+                          context,
+                          action: () => provider.removeItem(item.no),
+                          successMessage: '項目を削除しました',
+                        );
+                      }
                     }
                   },
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'insert',
+                      child: ListTile(
+                        leading: Icon(Icons.playlist_add),
+                        title: Text('この行の下に空行を挿入'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: ListTile(
+                        leading: Icon(
+                          Icons.delete_outline,
+                          color: Colors.redAccent,
+                        ),
+                        title: Text('この項目を削除'),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -452,13 +516,13 @@ class _NoteDropdownState extends State<_NoteDropdown> {
   Future<void> _openTemplatePicker() async {
     final place = widget.item.place;
     final selected = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => NoteTemplatePickerScreen(place: place),
-      ),
+      MaterialPageRoute(builder: (_) => NoteTemplatePickerScreen(place: place)),
     );
     if (selected == null || !mounted) return;
     _noteController.text = selected;
-    _noteController.selection = TextSelection.collapsed(offset: selected.length);
+    _noteController.selection = TextSelection.collapsed(
+      offset: selected.length,
+    );
     widget.provider.updateItem(widget.item.no, note: selected);
     widget.provider.recordNoteUsed(place, selected);
   }
@@ -471,9 +535,7 @@ class _NoteDropdownState extends State<_NoteDropdown> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          added ? '定型文に登録しました' : 'この文章は既に「$place」の定型文に登録されています',
-        ),
+        content: Text(added ? '定型文に登録しました' : 'この文章は既に「$place」の定型文に登録されています'),
       ),
     );
   }
@@ -492,8 +554,10 @@ class _NoteDropdownState extends State<_NoteDropdown> {
             labelText: '是正指示事項',
             isDense: true,
             hintText: '先に各所を選択してください',
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 10,
+            ),
           ),
         ),
       );
@@ -527,26 +591,42 @@ class _NoteDropdownState extends State<_NoteDropdown> {
               icon: const Icon(Icons.list_alt, size: 18),
               label: const Text('定型文から選ぶ'),
               style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
             ),
             OutlinedButton.icon(
-              onPressed: _noteController.text.trim().isEmpty ? null : _registerAsTemplate,
-              icon: const Icon(Icons.star_border, size: 18, color: Color(0xFFB28704)),
+              onPressed: _noteController.text.trim().isEmpty
+                  ? null
+                  : _registerAsTemplate,
+              icon: const Icon(
+                Icons.star_border,
+                size: 18,
+                color: Color(0xFFB28704),
+              ),
               label: const Text('定型文に登録'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: const Color(0xFFB28704),
                 disabledForegroundColor: Colors.grey.shade400,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
             ),
             IconButton(
               tooltip: '候補を管理(定型文の編集・履歴の非表示など)',
-              icon: const Icon(Icons.settings_outlined, size: 20, color: Color(0xFF1565C0)),
+              icon: const Icon(
+                Icons.settings_outlined,
+                size: 20,
+                color: Color(0xFF1565C0),
+              ),
               onPressed: () async {
                 await Navigator.of(context).push(
                   MaterialPageRoute(
