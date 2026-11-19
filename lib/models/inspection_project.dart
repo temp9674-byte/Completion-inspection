@@ -104,6 +104,24 @@ class InspectionProject extends HiveObject {
     }
   }
 
+  /// 「並び替えモード」のドラッグ&ドロップ(長押しで掴んで好きな位置まで動かす)
+  /// 用の並び替え。[oldIndex]にあった行を[newIndex]の位置まで移動する。
+  /// 引数は `ReorderableListView.onReorder` の仕様に合わせており、
+  /// 移動元より後ろに移動する場合は呼び出し側の補正(newIndex-1)を
+  /// 行わずそのまま渡してよい(このメソッド内で吸収する)。
+  /// 行の内容(箇所・是正指示事項)は丸ごと移動し、移動後はNo.を振り直す。
+  void reorderItem(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= items.length) return;
+    if (oldIndex < newIndex) newIndex -= 1;
+    if (newIndex < 0 || newIndex >= items.length) return;
+    if (oldIndex == newIndex) return;
+    final item = items.removeAt(oldIndex);
+    items.insert(newIndex, item);
+    for (var i = 0; i < items.length; i++) {
+      items[i].no = i + 1;
+    }
+  }
+
   /// 指定したNo.の項目を削除し、以降のNo.を詰め直す。
   /// 削除後も一覧が最低[kDefaultItemCount]行表示されるよう、
   /// 末尾に空の項目を補ってNo.を振り直す(消えるのは入力内容とその行の

@@ -25,6 +25,11 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   // この間は「項目を追加」ボタンを透明にして、入力中の文字に被らないようにする。
   bool _isTextInputFocused = false;
 
+  // 「並び替えモード」中かどうか。このモードの間だけ、行を長押しして
+  // ドラッグし、好きな位置まで移動できる。通常時は移動操作を一切できない
+  // ようにして、誤操作で行が動いてしまうことを防ぐ。
+  bool _reorderMode = false;
+
   GlobalKey _keyForNo(int no) => _itemKeys.putIfAbsent(no, () => GlobalKey());
 
   @override
@@ -100,11 +105,24 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
     }
   }
 
+  void _enterReorderMode() {
+    setState(() {
+      _reorderMode = true;
+      // 並び替え中はNo.とリスト上の位置が1対1になるよう、フィルターを解除する
+      // (フィルター中だと「上から何番目」が実際のデータ上の位置とズレるため)
+      _onlyFilled = false;
+    });
+  }
+
+  void _exitReorderMode() {
+    setState(() => _reorderMode = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ProjectProvider>();
     final items = provider.current.items;
-    final filtered = _onlyFilled
+    final filtered = (!_reorderMode && _onlyFilled)
         ? items.where((e) => e.place.isNotEmpty || e.note.isNotEmpty).toList()
         : items;
 
@@ -113,43 +131,61 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('点検リスト'),
-        actions: [
-          IconButton(
-            tooltip: '入力中の最後の行へ移動',
-            icon: const Icon(Icons.vertical_align_bottom),
-            onPressed: _jumpToLastEntry,
-          ),
-          IconButton(
-            tooltip: '定型文を管理',
-            icon: const Icon(Icons.star_outline),
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const NoteListEditorScreen()),
-              );
-            },
-          ),
-          IconButton(
-            tooltip: '「各所」を編集',
-            icon: const Icon(Icons.edit_location_alt_outlined),
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const PlaceListEditorScreen(),
+        title: Text(_reorderMode ? '並び替えモード' : '点検リスト'),
+        actions: _reorderMode
+            ? [
+                TextButton.icon(
+                  onPressed: _exitReorderMode,
+                  icon: const Icon(Icons.check, color: Colors.white),
+                  label: const Text(
+                    '完了',
+                    style: TextStyle(color: Colors.white),
+                  ),
                 ),
-              );
-            },
-          ),
-          IconButton(
-            tooltip: _onlyFilled ? 'すべて表示' : '入力済みのみ表示',
-            icon: Icon(
-              _onlyFilled ? Icons.filter_alt : Icons.filter_alt_outlined,
-            ),
-            onPressed: () => setState(() => _onlyFilled = !_onlyFilled),
-          ),
-        ],
+              ]
+            : [
+                IconButton(
+                  tooltip: '並び替えモード(長押しでドラッグして移動)',
+                  icon: const Icon(Icons.swap_vert),
+                  onPressed: _enterReorderMode,
+                ),
+                IconButton(
+                  tooltip: '入力中の最後の行へ移動',
+                  icon: const Icon(Icons.vertical_align_bottom),
+                  onPressed: _jumpToLastEntry,
+                ),
+                IconButton(
+                  tooltip: '定型文を管理',
+                  icon: const Icon(Icons.star_outline),
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const NoteListEditorScreen(),
+                      ),
+                    );
+                  },
+                ),
+                IconButton(
+                  tooltip: '「各所」を編集',
+                  icon: const Icon(Icons.edit_location_alt_outlined),
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const PlaceListEditorScreen(),
+                      ),
+                    );
+                  },
+                ),
+                IconButton(
+                  tooltip: _onlyFilled ? 'すべて表示' : '入力済みのみ表示',
+                  icon: Icon(
+                    _onlyFilled ? Icons.filter_alt : Icons.filter_alt_outlined,
+                  ),
+                  onPressed: () => setState(() => _onlyFilled = !_onlyFilled),
+                ),
+              ],
       ),
-      floatingActionButton: canAdd
+      floatingActionButton: (!_reorderMode && canAdd)
           ? AnimatedOpacity(
               opacity: _isTextInputFocused ? 0.0 : 1.0,
               duration: const Duration(milliseconds: 150),
@@ -170,86 +206,121 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
           : null,
       body: Column(
         children: [
-          Container(
-            width: double.infinity,
-            color: const Color(0xFFE3F0FF),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.info_outline,
-                  size: 18,
-                  color: Color(0xFF1565C0),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '入力済み $filledCount / ${items.length} 件',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
+          if (_reorderMode)
+            Container(
+              width: double.infinity,
+              color: const Color(0xFFFFF3E0),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: const Row(
+                children: [
+                  Icon(Icons.drag_handle, size: 18, color: Color(0xFFBF6000)),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '右端の「≡」を長押ししたまま、動かしたい位置までドラッグしてください。',
+                      style: TextStyle(fontSize: 13, color: Color(0xFFBF6000)),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              width: double.infinity,
+              color: const Color(0xFFE3F0FF),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.info_outline,
+                    size: 18,
                     color: Color(0xFF1565C0),
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  '各所をタップして選択',
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Text(
+                    '入力済み $filledCount / ${items.length} 件',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF1565C0),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '各所をタップして選択',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                  ),
+                ],
+              ),
             ),
-          ),
           Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.fromLTRB(0, 8, 0, 90),
-              itemCount: filtered.length + 1,
-              itemBuilder: (context, index) {
-                if (index == filtered.length) {
-                  // リスト末尾: 項目追加カード
-                  // 入力中(フォーカス中)は透明にして、文字入力の視認性を優先する
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                    child: canAdd
-                        ? AnimatedOpacity(
-                            opacity: _isTextInputFocused ? 0.0 : 1.0,
-                            duration: const Duration(milliseconds: 150),
-                            child: IgnorePointer(
-                              ignoring: _isTextInputFocused,
-                              child: OutlinedButton.icon(
-                                onPressed: () async {
-                                  await provider.addItem();
-                                },
-                                icon: const Icon(Icons.add),
-                                label: Text('項目を追加(現在 ${items.length} 件)'),
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(double.infinity, 48),
+            child: _reorderMode
+                ? ReorderableListView.builder(
+                    padding: const EdgeInsets.fromLTRB(0, 8, 0, 24),
+                    buildDefaultDragHandles: false,
+                    itemCount: filtered.length,
+                    onReorder: (oldIndex, newIndex) {
+                      provider.reorderItem(oldIndex, newIndex);
+                    },
+                    itemBuilder: (context, index) {
+                      final item = filtered[index];
+                      return _ReorderableItemTile(
+                        key: _keyForNo(item.no),
+                        item: item,
+                        index: index,
+                      );
+                    },
+                  )
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.fromLTRB(0, 8, 0, 90),
+                    itemCount: filtered.length + 1,
+                    itemBuilder: (context, index) {
+                      if (index == filtered.length) {
+                        // リスト末尾: 項目追加カード
+                        // 入力中(フォーカス中)は透明にして、文字入力の視認性を優先する
+                        return Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                          child: canAdd
+                              ? AnimatedOpacity(
+                                  opacity: _isTextInputFocused ? 0.0 : 1.0,
+                                  duration: const Duration(milliseconds: 150),
+                                  child: IgnorePointer(
+                                    ignoring: _isTextInputFocused,
+                                    child: OutlinedButton.icon(
+                                      onPressed: () async {
+                                        await provider.addItem();
+                                      },
+                                      icon: const Icon(Icons.add),
+                                      label: Text(
+                                        '項目を追加(現在 ${items.length} 件)',
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(
+                                          double.infinity,
+                                          48,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : Center(
+                                  child: Text(
+                                    '項目数の上限(${ExcelTemplateService.maxItemCount}件)に達しました',
+                                    style: TextStyle(
+                                      color: Colors.grey.shade600,
+                                      fontSize: 12,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                          )
-                        : Center(
-                            child: Text(
-                              '項目数の上限(${ExcelTemplateService.maxItemCount}件)に達しました',
-                              style: TextStyle(
-                                color: Colors.grey.shade600,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                  );
-                }
-                final item = filtered[index];
-                final prevNo = index > 0 ? filtered[index - 1].no : null;
-                final nextNo = index < filtered.length - 1
-                    ? filtered[index + 1].no
-                    : null;
-                return _ChecklistItemCard(
-                  key: _keyForNo(item.no),
-                  item: item,
-                  prevNo: prevNo,
-                  nextNo: nextNo,
-                );
-              },
-            ),
+                        );
+                      }
+                      final item = filtered[index];
+                      return _ChecklistItemCard(
+                        key: _keyForNo(item.no),
+                        item: item,
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -257,19 +328,69 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   }
 }
 
-class _ChecklistItemCard extends StatelessWidget {
+/// 並び替えモード中に表示する簡易行。長押しでドラッグして移動できる
+/// ハンドル(≡アイコン)以外は編集操作を一切できないようにして、
+/// 誤操作で内容が変わったり移動してしまったりしないようにする。
+class _ReorderableItemTile extends StatelessWidget {
   final InspectionItem item;
-  // 画面上での表示順における1つ上/下の行のNo.(フィルター表示中でも画面上の
-  // 隣と正しく入れ替えられるよう、フィルター後のリストから渡される)。
-  // 端の行や、フィルターで隣が無い場合はnull。
-  final int? prevNo;
-  final int? nextNo;
-  const _ChecklistItemCard({
+  final int index;
+  const _ReorderableItemTile({
     super.key,
     required this.item,
-    this.prevNo,
-    this.nextNo,
+    required this.index,
   });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPlace = item.place.isNotEmpty;
+    final subtitle = [
+      if (hasPlace) item.place,
+      if (item.note.isNotEmpty) item.note,
+    ].join(' / ');
+
+    return Card(
+      key: ValueKey('reorder_${item.no}'),
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: ListTile(
+        leading: Container(
+          width: 32,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: hasPlace ? const Color(0xFFE3F0FF) : Colors.grey.shade200,
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            '${item.no}',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: hasPlace ? const Color(0xFF1565C0) : Colors.grey.shade600,
+            ),
+          ),
+        ),
+        title: Text(
+          subtitle.isEmpty ? '(未入力)' : subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: subtitle.isEmpty ? Colors.grey.shade500 : null,
+          ),
+        ),
+        trailing: ReorderableDelayedDragStartListener(
+          index: index,
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            child: Icon(Icons.drag_handle, color: Colors.grey.shade700),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChecklistItemCard extends StatelessWidget {
+  final InspectionItem item;
+  const _ChecklistItemCard({super.key, required this.item});
 
   Color _placeColor(String place) {
     const colors = {
@@ -323,20 +444,6 @@ class _ChecklistItemCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
                 Expanded(child: _PlaceDropdown(item: item)),
-                IconButton(
-                  tooltip: '上の行と入れ替え',
-                  icon: const Icon(Icons.arrow_upward),
-                  onPressed: prevNo == null
-                      ? null
-                      : () => provider.swapItems(item.no, prevNo!),
-                ),
-                IconButton(
-                  tooltip: '下の行と入れ替え',
-                  icon: const Icon(Icons.arrow_downward),
-                  onPressed: nextNo == null
-                      ? null
-                      : () => provider.swapItems(item.no, nextNo!),
-                ),
                 PopupMenuButton<String>(
                   tooltip: 'その他の操作',
                   icon: const Icon(Icons.more_vert),

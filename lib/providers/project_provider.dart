@@ -176,6 +176,13 @@ class ProjectProvider extends ChangeNotifier {
     await _touchAndSave();
   }
 
+  /// 「並び替えモード」でのドラッグ&ドロップによる移動。
+  /// [oldIndex]/[newIndex]は画面上の表示順(一覧の配列インデックス)。
+  Future<void> reorderItem(int oldIndex, int newIndex) async {
+    _current.reorderItem(oldIndex, newIndex);
+    await _touchAndSave();
+  }
+
   // ---- PDF管理 ----
   /// PDFを選択して追加する。サイズ上限を超えてスキップされたファイル名を返す。
   Future<List<String>> pickAndAddPdfs() async {
