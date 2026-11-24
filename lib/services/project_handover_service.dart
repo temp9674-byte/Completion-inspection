@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../models/inspection_project.dart';
 import 'project_share_service.dart';
+import 'web_url.dart';
 
 /// 案件の「引き継ぎ」(リンク・QRコード)機能を扱うサービス。
 ///
@@ -61,18 +63,33 @@ class ProjectHandoverService {
   }
 
   /// 引き継ぎリンク(URL文字列)を作る。
-  /// [baseUrlOverride]を指定すると、本番URLの代わりにそのURLを使う
-  /// (プレビュー環境での動作確認用)。
+  ///
+  /// [baseUrlOverride]を指定すると、そのURLを使う。
+  /// 指定しない場合、Web版では「今このアプリが動いているURL」を自動的に
+  /// 使う(本番URL固定にすると、プレビュー環境や別ドメインにデプロイした
+  /// 場合にQRコード・リンクが古い/別バージョンのサイトを開いてしまい、
+  /// データが読み込まれない不具合につながるため)。
+  /// Android(ネイティブ)ではWeb版の仕組みが使えないため、
+  /// [productionBaseUrl](AndroidManifestのintent-filterに登録したドメイン)
+  /// を使う。
   static String buildHandoverUrl(
     InspectionProject project, {
     String? baseUrlOverride,
   }) {
     final encoded = encodeProjectData(project);
-    final base = baseUrlOverride ?? productionBaseUrl;
+    final base = baseUrlOverride ?? _defaultBaseUrl();
     final uri = Uri.parse(base).replace(
       queryParameters: {queryParamName: encoded},
     );
     return uri.toString();
+  }
+
+  static String _defaultBaseUrl() {
+    if (kIsWeb) {
+      final current = currentWebBaseUrl();
+      if (current.isNotEmpty) return current;
+    }
+    return productionBaseUrl;
   }
 
   /// エンコード済みデータがQRコード1枚に収まりそうか判定する。

@@ -8,3 +8,11 @@ void clearHandoverQueryParam() {
   final cleanUrl = '${location.origin}${location.pathname}';
   web.window.history.replaceState(null, '', cleanUrl);
 }
+
+/// 現在このWebアプリが動いているURL(クエリパラメータを除く)を返す。
+/// 引き継ぎリンクの宛先として使う(本番URL固定だと、プレビュー環境や
+/// 別ドメインにデプロイした場合にリンクが正しく機能しないため)。
+String currentWebBaseUrl() {
+  final location = web.window.location;
+  return '${location.origin}${location.pathname}';
+}

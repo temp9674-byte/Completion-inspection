@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -94,16 +95,21 @@ class _HandoverSheetContent extends StatelessWidget {
               ),
               const SizedBox(height: 18),
               ElevatedButton.icon(
-                onPressed: () async {
-                  await SharePlus.instance.share(
-                    ShareParams(
-                      text: '点検リストの引き継ぎリンクです(続きを編集できます): $link',
-                      subject: '点検リストの引き継ぎ: $projectName',
-                    ),
-                  );
-                },
+                onPressed: () => _shareLink(context),
                 icon: const Icon(Icons.ios_share),
                 label: const Text('リンクを共有'),
+              ),
+              const SizedBox(height: 6),
+              TextButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: link));
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('リンクをコピーしました')),
+                  );
+                },
+                icon: const Icon(Icons.copy, size: 18),
+                label: const Text('リンクをコピー'),
               ),
               const SizedBox(height: 10),
               if (tooLargeForQr)
@@ -138,6 +144,29 @@ class _HandoverSheetContent extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _shareLink(BuildContext context) async {
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: '点検リストの引き継ぎリンクです(続きを編集できます): $link',
+          subject: '点検リストの引き継ぎ: $projectName',
+        ),
+      );
+    } catch (_) {
+      // Web版のプレビュー環境(iframe)などではnavigator.share()自体が
+      // ブラウザのセキュリティポリシーで拒否されることがある。
+      // その場合はクリップボードにコピーして代替手段を案内する。
+      if (!context.mounted) return;
+      await Clipboard.setData(ClipboardData(text: link));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('共有メニューを開けなかったため、リンクをコピーしました。LINEなどに貼り付けて送ってください。'),
+        ),
+      );
+    }
   }
 
   void _showQrDialog(BuildContext context) {
