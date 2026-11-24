@@ -28,6 +28,18 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- 案件の「引き継ぎリンク」用(ベストエフォート。ドメイン所有検証
+                 (assetlinks.json)は行っていないため、端末によってはブラウザで
+                 開かれることがあるが、その場合もWeb版アプリが同じリンクを
+                 処理して取り込みダイアログを表示する) -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data
+                    android:scheme="https"
+                    android:host="site-inspector-check.pages.dev"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

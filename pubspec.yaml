@@ -68,6 +68,10 @@ dependencies:
   # マーカー付き図面(PDF)の再生成用
   pdf: 3.11.1
 
+  # 案件の引き継ぎ(リンク・QRコード)用
+  qr_flutter: 4.1.0
+  app_links: 6.4.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -4,6 +4,7 @@ import '../providers/project_provider.dart';
 import '../services/drawing_export_builder.dart';
 import '../services/export_service.dart';
 import '../services/project_share_service.dart';
+import '../widgets/handover_sheet.dart';
 import 'manual_screen.dart';
 
 /// Excel書き出し・共有画面
@@ -156,6 +157,21 @@ class _ExportScreenState extends State<ExportScreen> {
             ],
           ),
           const SizedBox(height: 10),
+          ElevatedButton.icon(
+            onPressed: () => showHandoverSheet(context, project),
+            icon: const Icon(Icons.qr_code_2),
+            label: const Text('引き継ぎ(リンク・QRコード)'),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'ファイルでの引き継ぎ(予備)',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: Colors.grey.shade600,
+            ),
+          ),
+          const SizedBox(height: 8),
           ElevatedButton.icon(
             onPressed: _busy
                 ? null
