@@ -16,6 +16,13 @@ import 'pdf_render_service.dart';
 /// - マーカーもメーター情報の表示設定も無い場合は、元のバイト列をそのまま
 ///   使う(無駄な再エンコードを避ける)。
 class DrawingExportBuilder {
+  /// 書き出し(Excel・PDF)用にPDFページをレンダリングする際の解像度(長辺px)。
+  /// 画面プレビュー表示用(drawings_screen.dartの_renderPage、1600px)よりも
+  /// 高い値にすることで、印刷・拡大閲覧した際に図面の文字や線がぼやけにくく
+  /// なるようにする。値を上げすぎるとレンダリング時間・メモリ使用量・
+  /// 書き出しファイルサイズが増えるため、実用的なバランスとして設定する。
+  static const double exportTargetLongSide = 2400.0;
+
   /// 指定した図面(PDF/写真)について、マーカー・メーター情報付きの
   /// 書き出し用DrawingPdfを作る。
   /// [markersForPdf] は対象PDFIDに紐づくマーカー一覧を返す関数。
@@ -61,7 +68,11 @@ class DrawingExportBuilder {
     }
 
     // PDFの場合: 各ページをレンダリング→マーカー・メーター情報焼き込み→画像PDFとして再構成
-    final pages = await PdfRenderService.renderAllPages(original.bytes);
+    // (書き出し用は画面プレビューより高解像度でレンダリングする)
+    final pages = await PdfRenderService.renderAllPages(
+      original.bytes,
+      targetLongSide: exportTargetLongSide,
+    );
     final burnedPages = <Uint8List>[];
     for (final page in pages) {
       final pageMarkers = markers.where((m) => m.pageNumber == page.pageNumber).toList();
@@ -147,7 +158,11 @@ class DrawingExportBuilder {
         result[role] = burned;
       } else {
         // PDFの場合は1ページ目だけをレンダリングして使う(Excel側は1枠1画像のため)。
-        final pages = await PdfRenderService.renderAllPages(original.bytes);
+        // (書き出し用は画面プレビューより高解像度でレンダリングする)
+        final pages = await PdfRenderService.renderAllPages(
+          original.bytes,
+          targetLongSide: exportTargetLongSide,
+        );
         if (pages.isEmpty) continue;
         final firstPage = pages.first;
         final pageMarkers =

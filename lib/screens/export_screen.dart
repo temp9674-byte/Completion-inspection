@@ -141,6 +141,17 @@ class _ExportScreenState extends State<ExportScreen> {
             icon: const Icon(Icons.picture_as_pdf_outlined),
             label: const Text('図面・写真だけを書き出す'),
           ),
+          if (pdfs.isEmpty) ...[
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                '※ 図面・写真が1件も追加されていないため、上記2つのボタンは利用できません。'
+                '「図面・写真」画面から追加してください。',
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 11.5),
+              ),
+            ),
+          ],
           if (_busy) ...[
             const SizedBox(height: 20),
             const Center(child: CircularProgressIndicator()),

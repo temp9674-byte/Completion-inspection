@@ -44,7 +44,18 @@ class _PlaceListEditorScreenState extends State<PlaceListEditorScreen> {
   void _editPlace(int index) async {
     final text = await _showEditDialog(initial: _places[index]);
     if (text != null && text.trim().isNotEmpty) {
-      setState(() => _places[index] = text.trim());
+      final trimmed = text.trim();
+      // 自分自身以外に同じ名前がすでに存在する場合は、重複登録を防ぐため警告する。
+      final duplicateIndex = _places.indexWhere((p) => p == trimmed);
+      if (duplicateIndex != -1 && duplicateIndex != index) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('すでに同じ名前の各所があります')),
+          );
+        }
+        return;
+      }
+      setState(() => _places[index] = trimmed);
       _save();
     }
   }
