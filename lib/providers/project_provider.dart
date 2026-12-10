@@ -115,6 +115,7 @@ class ProjectProvider extends ChangeNotifier {
           shape: m.shape,
           labelDx: m.labelDx,
           labelDy: m.labelDy,
+          freehandPoints: m.freehandPoints,
         );
         await StorageService.markersBox.put(newMarker.id, newMarker);
       }

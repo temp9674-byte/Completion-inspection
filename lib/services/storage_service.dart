@@ -1,8 +1,6 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode, debugPrint;
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:path_provider/path_provider.dart';
+import 'box_quarantine.dart';
 import '../models/cover_info.dart';
 import '../models/inspection_item.dart';
 import '../models/drawing_pdf.dart';
@@ -128,19 +126,12 @@ class StorageService {
 
   /// 破損したBoxファイル(.hive/.hivec/.lock)を削除せず、
   /// 「(name).corrupted-(timestamp)」というファイル名にリネームして隔離する。
-  /// Web版はブラウザのIndexedDBを使うためファイル操作が存在せず、この処理は
-  /// 対象外(Web版ではそもそもこの安全化処理自体がほぼ発生しない想定)。
+  /// 実際のファイル操作(`dart:io`使用)は box_quarantine.dart 経由で
+  /// プラットフォームごとに分岐する(Web版はIndexedDBを使うためファイル操作が
+  /// 存在せず、この処理は対象外=box_quarantine_stub.dartが何もしない)。
   static Future<void> _quarantineCorruptedBox(String name) async {
-    if (kIsWeb) return;
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-      for (final ext in ['.hive', '.hivec', '.lock']) {
-        final file = File('${dir.path}/$name$ext');
-        if (await file.exists()) {
-          await file.rename('${dir.path}/$name$ext.corrupted-$timestamp');
-        }
-      }
+      await quarantineCorruptedBoxFiles(name);
     } catch (e) {
       // 隔離処理自体が失敗しても、呼び出し元で新規Boxの作成を試みるため、
       // ここで例外を投げずにログだけ残す。

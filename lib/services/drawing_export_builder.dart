@@ -64,6 +64,7 @@ class DrawingExportBuilder {
         bytes: burned,
         addedAt: original.addedAt,
         mimeType: 'image/png',
+        role: original.role,
       );
     }
 
@@ -102,6 +103,7 @@ class DrawingExportBuilder {
       bytes: newPdfBytes,
       addedAt: original.addedAt,
       mimeType: 'application/pdf',
+      role: original.role,
     );
   }
 

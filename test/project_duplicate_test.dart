@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:site_inspector/models/drawing_pdf.dart';
+import 'package:site_inspector/models/pdf_marker.dart';
 import 'package:site_inspector/providers/project_provider.dart';
 import 'package:site_inspector/services/storage_service.dart';
 
@@ -137,4 +138,52 @@ void main() {
     expect(newMarker.dy, 0.75);
     expect(newMarker.number, 5);
   });
+
+  test(
+    '複製時にフリーハンド(赤ペン)マーカーのfreehandPointsも引き継がれる(優先度C修正確認)',
+    () async {
+      final provider = ProjectProvider();
+      final source = provider.current;
+
+      final drawing = DrawingPdf(
+        id: 'drawing-orig-4',
+        fileName: 'orig4.png',
+        bytes: Uint8List.fromList([9]),
+        addedAt: DateTime.now(),
+        mimeType: 'image/png',
+      );
+      await StorageService.drawingsBox.put(drawing.id, drawing);
+      source.pdfIds.add(drawing.id);
+      await source.save();
+
+      final points = [0.1, 0.1, 0.2, 0.2, 0.3, 0.1];
+      final freehandMarker = await provider.addFreehandMarker(
+        pdfId: drawing.id,
+        pageNumber: 1,
+        points: points,
+      );
+      expect(freehandMarker, isNotNull);
+
+      final duplicated = await provider.duplicateProject(source.id);
+      final newPdfId = duplicated.pdfIds.first;
+
+      final newMarkers = StorageService.markersBox.values
+          .where((m) => m.pdfId == newPdfId)
+          .toList();
+      expect(newMarkers.length, 1);
+      final newMarker = newMarkers.first;
+      expect(newMarker.id, isNot(equals(freehandMarker!.id)));
+      expect(newMarker.markerType, PdfMarker.typeFreehand);
+      // 修正前はfreehandPointsが引き継がれずnullになっていたため、
+      // 複製先で赤ペンの軌跡が消えてしまっていた。
+      expect(newMarker.freehandPoints, points);
+
+      // 元の案件側のフリーハンド軌跡は複製の影響を受けず残っている
+      final originalMarkerAfter = StorageService.markersBox.get(
+        freehandMarker.id,
+      );
+      expect(originalMarkerAfter, isNotNull);
+      expect(originalMarkerAfter!.freehandPoints, points);
+    },
+  );
 }
