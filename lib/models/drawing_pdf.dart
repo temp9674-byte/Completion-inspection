@@ -27,10 +27,26 @@ class DrawingPdf extends HiveObject {
   double? meterInfoDy;
 
   // ---- Excel出力時の図面差し替え用「役割タグ」 ----
-  // テンプレートのどの枠(平面図1階/2階/3階・配置図・立面図・その他)に
-  // この図面を割り当てるかを表す。null の場合は未割り当て(取り込み順に
-  // よる自動割り当てロジックに委ねる)。値は [DrawingRole] の定数を使う。
+  // テンプレートのどの枠(平面図1階/2階/3階・配置図・立面図1〜4・
+  // 基礎伏図・その他)にこの図面を割り当てるかを表す。null の場合は
+  // 未割り当て(取り込み順による自動割り当てロジックに委ねる)。
+  // 値は [DrawingRole] の定数を使う。
   String? role;
+
+  // ---- 切り抜き(トリミング)範囲 ----
+  // 平面図シートに1階(左)・2階(右)が並ぶ、立面図シートに4つの立面が
+  // 並ぶような図面から、一部だけを切り抜いて別図面として扱うための情報。
+  // bytes は元図面のバイト列をそのまま保持し、表示・書き出しの際に
+  // cropPage ページ目をレンダリングして相対範囲で切り抜く。
+  // 座標はページ/画像の幅・高さに対する相対座標(0.0〜1.0)。
+  // マーカー・メーター情報の座標は「切り抜き後の画像」に対する相対座標
+  // として扱う(プレビュー表示と書き出しで一致させるため)。
+  // いずれかが null の場合は切り抜き無し(従来通り全体を表示)。
+  int? cropPage; // 切り抜き対象ページ番号(1始まり。写真は1)
+  double? cropLeft;
+  double? cropTop;
+  double? cropRight;
+  double? cropBottom;
 
   DrawingPdf({
     required this.id,
@@ -42,7 +58,22 @@ class DrawingPdf extends HiveObject {
     this.meterInfoDx,
     this.meterInfoDy,
     this.role,
+    this.cropPage,
+    this.cropLeft,
+    this.cropTop,
+    this.cropRight,
+    this.cropBottom,
   });
+
+  /// 切り抜き範囲が設定済みで有効か(全フィールドが揃い、面積があること)
+  bool get hasCrop =>
+      cropPage != null &&
+      cropLeft != null &&
+      cropTop != null &&
+      cropRight != null &&
+      cropBottom != null &&
+      cropRight! > cropLeft! &&
+      cropBottom! > cropTop!;
 
   /// メーター情報(水道・電気メーター№)の表示位置が設定済みか
   bool get hasMeterInfoPosition =>
@@ -72,7 +103,10 @@ class DrawingRole {
   static const String floor2 = 'floor2'; // 平面図2階
   static const String floor3 = 'floor3'; // 平面図3階
   static const String sitePlan = 'site_plan'; // 配置図
-  static const String elevation = 'elevation'; // 立面図
+  static const String elevation = 'elevation'; // 立面図1(値は旧「立面図」と互換)
+  static const String elevation2 = 'elevation2'; // 立面図2
+  static const String elevation3 = 'elevation3'; // 立面図3
+  static const String elevation4 = 'elevation4'; // 立面図4
   static const String foundation = 'foundation'; // 基礎伏図
   static const String other = 'other'; // その他
 
@@ -83,6 +117,9 @@ class DrawingRole {
     floor3,
     sitePlan,
     elevation,
+    elevation2,
+    elevation3,
+    elevation4,
     foundation,
     other,
   ];
@@ -92,12 +129,35 @@ class DrawingRole {
     floor2: '平面図2階',
     floor3: '平面図3階',
     sitePlan: '配置図',
-    elevation: '立面図',
+    elevation: '立面図1',
+    elevation2: '立面図2',
+    elevation3: '立面図3',
+    elevation4: '立面図4',
     foundation: '基礎伏図',
     other: 'その他',
   };
 
   static String labelOf(String? role) => labels[role] ?? '未割り当て';
+}
+
+/// 切り抜き図面を新規作成する際の指定値(切り抜きエディタ→Provider)。
+/// 座標はページ/画像に対する相対座標(0.0〜1.0)。
+class DrawingCropSpec {
+  final int page; // 1始まり(写真は1)
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final String? role;
+
+  const DrawingCropSpec({
+    required this.page,
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    this.role,
+  });
 }
 
 class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
@@ -130,13 +190,19 @@ class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
       // 追加フィールド。旧データ(フィールドが存在しない)はnull
       // (未割り当て=取り込み順による自動割り当てロジックに委ねる)。
       role: fields[8] as String?,
+      // 切り抜き範囲(追加フィールド)。旧データはnull(切り抜き無し)。
+      cropPage: fields[9] as int?,
+      cropLeft: fields[10] as double?,
+      cropTop: fields[11] as double?,
+      cropRight: fields[12] as double?,
+      cropBottom: fields[13] as double?,
     );
   }
 
   @override
   void write(BinaryWriter writer, DrawingPdf obj) {
     writer
-      ..writeByte(9)
+      ..writeByte(14)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -154,6 +220,16 @@ class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
       ..writeByte(7)
       ..write(obj.meterInfoDy)
       ..writeByte(8)
-      ..write(obj.role);
+      ..write(obj.role)
+      ..writeByte(9)
+      ..write(obj.cropPage)
+      ..writeByte(10)
+      ..write(obj.cropLeft)
+      ..writeByte(11)
+      ..write(obj.cropTop)
+      ..writeByte(12)
+      ..write(obj.cropRight)
+      ..writeByte(13)
+      ..write(obj.cropBottom);
   }
 }

@@ -10,6 +10,8 @@ import '../models/pdf_marker.dart';
 import '../widgets/confirm_delete_dialog.dart';
 import '../widgets/marker_annotated_image.dart';
 import '../widgets/meter_info_overlay.dart';
+import '../services/crop_service.dart';
+import 'crop_editor_screen.dart';
 
 /// 図面PDF・写真の複数読み込み・一覧・プレビュー画面
 class DrawingsScreen extends StatelessWidget {
@@ -161,27 +163,45 @@ class DrawingsScreen extends StatelessWidget {
                     subtitle: Text(
                       '追加日: ${item.addedAt.year}/${item.addedAt.month}/${item.addedAt.day}'
                       '  ・${item.sizeLabel}'
+                      '${item.hasCrop ? '  ・切り抜き' : ''}'
+                      '${item.role != null ? '  ・${DrawingRole.labelOf(item.role)}' : ''}'
                       '${markerCount > 0 ? '  ・指摘 $markerCount件' : ''}',
                       style: const TextStyle(fontSize: 12),
                     ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                      onPressed: () async {
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            title: const Text('削除確認'),
-                            content: Text('「${item.fileName}」を削除しますか?\n(配置した指摘番号も削除されます)'),
-                            actions: [
-                              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
-                              ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('削除')),
-                            ],
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.crop, color: Color(0xFF1565C0)),
+                          tooltip: '切り抜きを作成',
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => CropEditorScreen(source: item),
+                              ),
+                            );
+                          },
+                        ),
+                        IconButton(
+                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              title: const Text('削除確認'),
+                              content: Text('「${item.fileName}」を削除しますか?\n(配置した指摘番号も削除されます)'),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('キャンセル')),
+                                ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('削除')),
+                              ],
+                            ),
+                          );
+                          if (ok == true && context.mounted) {
+                            await context.read<ProjectProvider>().removePdf(item.id);
+                          }
+                        },
                           ),
-                        );
-                        if (ok == true && context.mounted) {
-                          await context.read<ProjectProvider>().removePdf(item.id);
-                        }
-                      },
+                      ],
                     ),
                     onTap: () {
                       Navigator.of(context).push(
@@ -623,7 +643,8 @@ class _PdfPreviewScreen extends StatefulWidget {
 
 class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
   PdfDocument? _document;
-  int _pageIndex = 1; // 1始まり
+  // 切り抜き図面の場合は切り抜き対象ページに固定する
+  late int _pageIndex = widget.pdf.hasCrop ? widget.pdf.cropPage! : 1; // 1始まり
   bool _loading = true;
   String? _error;
   bool _markerMode = true; // true: タップでマーカー追加 / false: 表示のみ(拡大縮小優先)
@@ -631,6 +652,11 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
   final MarkerDraftSettings _draft = MarkerDraftSettings();
 
   final Map<int, PdfPageImage> _renderedPages = {};
+
+  // 切り抜き図面の場合の、切り抜き後画像とそのアスペクト比。
+  // マーカー座標は切り抜き後の画像に対する相対座標として扱う。
+  Uint8List? _croppedBytes;
+  double? _croppedAspect;
 
   @override
   void initState() {
@@ -654,7 +680,7 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
         _document = doc;
         _loading = false;
       });
-      await _renderPage(1);
+      await _renderPage(_pageIndex);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -680,12 +706,33 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
       format: PdfPageImageFormat.png,
     );
     await page.close();
-    if (!mounted) return;
-    if (image != null) {
-      setState(() {
-        _renderedPages[pageNumber] = image;
-      });
+    if (image == null) return;
+
+    // 切り抜き図面は対象ページを切り抜いた画像を表示する
+    Uint8List? croppedBytes;
+    double? croppedAspect;
+    if (widget.pdf.hasCrop && pageNumber == widget.pdf.cropPage) {
+      croppedBytes = await CropService.cropImageBytes(
+        imageBytes: image.bytes,
+        left: widget.pdf.cropLeft!,
+        top: widget.pdf.cropTop!,
+        right: widget.pdf.cropRight!,
+        bottom: widget.pdf.cropBottom!,
+      );
+      final codec = await ui.instantiateImageCodec(croppedBytes);
+      final frame = await codec.getNextFrame();
+      croppedAspect = frame.image.width / frame.image.height;
+      frame.image.dispose();
     }
+
+    if (!mounted) return;
+    setState(() {
+      _renderedPages[pageNumber] = image;
+      if (croppedBytes != null) {
+        _croppedBytes = croppedBytes;
+        _croppedAspect = croppedAspect;
+      }
+    });
   }
 
   @override
@@ -870,7 +917,7 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
                     Expanded(
                       child: _buildPageView(provider),
                     ),
-                    if (doc != null && doc.pagesCount > 1)
+                    if (doc != null && doc.pagesCount > 1 && !widget.pdf.hasCrop)
                       Container(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         color: Colors.white,
@@ -905,16 +952,21 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
         .where((m) => m.pageNumber == _pageIndex)
         .toList();
 
+    // 切り抜き図面は切り抜き後画像を表示する(マーカー座標も切り抜き後基準)
+    if (widget.pdf.hasCrop && _croppedBytes == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final displayBytes = widget.pdf.hasCrop ? _croppedBytes! : pageImage.bytes;
     final imgW = (pageImage.width ?? 1).toDouble();
     final imgH = (pageImage.height ?? 1).toDouble();
-    final aspect = imgW / imgH;
+    final aspect = widget.pdf.hasCrop ? (_croppedAspect ?? imgW / imgH) : imgW / imgH;
 
     final cover = provider.current.cover;
     final showMeterInfoHere =
         widget.pdf.hasMeterInfoPosition && widget.pdf.meterInfoPage == _pageIndex;
 
     return MarkerAnnotatedImage(
-      imageBytes: pageImage.bytes,
+      imageBytes: displayBytes,
       aspectRatio: aspect,
       markers: markers,
       markerMode: _markerMode,
@@ -955,6 +1007,8 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
   bool _markerMode = true;
   double _aspectRatio = 1.0;
   bool _sizeResolved = false;
+  // 切り抜き図面の場合の表示用画像(切り抜き後)。null の場合は元画像。
+  Uint8List? _displayBytes;
   bool _meterPlacementMode = false;
   final MarkerDraftSettings _draft = MarkerDraftSettings();
 
@@ -966,13 +1020,26 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
 
   Future<void> _resolveImageSize() async {
     try {
-      final codec = await ui.instantiateImageCodec(widget.drawing.bytes);
+      // 切り抜き図面は切り抜き後画像を表示する
+      // (マーカー座標も切り抜き後の画像に対する相対座標)。
+      var displayBytes = widget.drawing.bytes;
+      if (widget.drawing.hasCrop) {
+        displayBytes = await CropService.cropImageBytes(
+          imageBytes: widget.drawing.bytes,
+          left: widget.drawing.cropLeft!,
+          top: widget.drawing.cropTop!,
+          right: widget.drawing.cropRight!,
+          bottom: widget.drawing.cropBottom!,
+        );
+      }
+      final codec = await ui.instantiateImageCodec(displayBytes);
       final frame = await codec.getNextFrame();
       final width = frame.image.width;
       final height = frame.image.height;
       frame.image.dispose();
       if (!mounted) return;
       setState(() {
+        _displayBytes = displayBytes;
         _aspectRatio = width / height;
         _sizeResolved = true;
       });
@@ -1147,7 +1214,7 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
                   ),
                 Expanded(
                   child: MarkerAnnotatedImage(
-                    imageBytes: widget.drawing.bytes,
+                    imageBytes: _displayBytes ?? widget.drawing.bytes,
                     aspectRatio: _aspectRatio,
                     markers: markers,
                     markerMode: _markerMode,

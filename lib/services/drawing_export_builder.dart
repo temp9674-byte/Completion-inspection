@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../models/cover_info.dart';
 import '../models/drawing_pdf.dart';
 import '../models/pdf_marker.dart';
+import 'crop_service.dart';
 import 'marker_burn_service.dart';
 import 'pdf_render_service.dart';
 
@@ -13,8 +14,12 @@ import 'pdf_render_service.dart';
 ///   焼き込み → 1ページ1画像のPDFとして再構成する(元のPDFのベクター文字
 ///   情報は失われるが、マーカーを含めた見た目をそのまま保持できる)。
 /// - 写真の場合: 画像にマーカー・メーター情報を焼き込んだPNGに差し替える。
-/// - マーカーもメーター情報の表示設定も無い場合は、元のバイト列をそのまま
-///   使う(無駄な再エンコードを避ける)。
+/// - 切り抜き(hasCrop)の場合: cropPage ページだけをレンダリングして
+///   切り抜き範囲を切り取り、その1枚にマーカー・メーター情報を焼き込む。
+///   マーカー・メーター情報の座標は「切り抜き後の画像」に対する相対座標
+///   として扱う(プレビュー表示と一致)。
+/// - マーカーもメーター情報の表示設定も切り抜きも無い場合は、元の
+///   バイト列をそのまま使う(無駄な再エンコードを避ける)。
 class DrawingExportBuilder {
   /// 書き出し(Excel・PDF)用にPDFページをレンダリングする際の解像度(長辺px)。
   /// 画面プレビュー表示用(drawings_screen.dartの_renderPage、1600px)よりも
@@ -36,11 +41,15 @@ class DrawingExportBuilder {
     final markers = markersForPdf(original.id);
     final needsMeterInfo = cover != null && original.hasMeterInfoPosition;
 
-    if (markers.isEmpty && !needsMeterInfo) {
+    if (markers.isEmpty && !needsMeterInfo && !original.hasCrop) {
       return original;
     }
     if (original.bytes.isEmpty) {
       return original;
+    }
+
+    if (original.hasCrop) {
+      return _buildCroppedExportable(original, markers, cover: cover);
     }
 
     if (original.isImage) {
@@ -107,6 +116,93 @@ class DrawingExportBuilder {
     );
   }
 
+  /// 切り抜き図面の「切り抜き後の1枚画像(PNG)」を作る。
+  /// 写真は画像そのものを、PDFは cropPage ページをレンダリングして切り抜く。
+  /// 対象ページが見つからない場合は1ページ目で代用する。
+  static Future<Uint8List> _croppedBaseImage(DrawingPdf original) async {
+    if (original.isImage) {
+      return CropService.cropImageBytes(
+        imageBytes: original.bytes,
+        left: original.cropLeft!,
+        top: original.cropTop!,
+        right: original.cropRight!,
+        bottom: original.cropBottom!,
+      );
+    }
+    final pages = await PdfRenderService.renderAllPages(
+      original.bytes,
+      targetLongSide: exportTargetLongSide,
+    );
+    if (pages.isEmpty) {
+      throw Exception('PDFページをレンダリングできませんでした');
+    }
+    final page = pages.firstWhere(
+      (pg) => pg.pageNumber == original.cropPage,
+      orElse: () => pages.first,
+    );
+    return CropService.cropImageBytes(
+      imageBytes: page.bytes,
+      left: original.cropLeft!,
+      top: original.cropTop!,
+      right: original.cropRight!,
+      bottom: original.cropBottom!,
+    );
+  }
+
+  /// 切り抜き図面について、切り抜き後の画像にマーカー・メーター情報を
+  /// 焼き込んだ書き出し用DrawingPdfを作る(ZIP書き出し用)。
+  /// マーカーが無くても切り抜き自体は適用する。
+  /// 戻り値には切り抜きフィールドを持たせない(バイト列が切り抜き済みの
+  /// ため、後段の buildRoleImageMap で二重に切り抜かれるのを防ぐ)。
+  static Future<DrawingPdf> _buildCroppedExportable(
+    DrawingPdf original,
+    List<PdfMarker> markers, {
+    CoverInfo? cover,
+  }) async {
+    final cropPage = original.isImage ? 1 : (original.cropPage ?? 1);
+    final baseImage = await _croppedBaseImage(original);
+    final pageMarkers =
+        markers.where((m) => m.pageNumber == cropPage).toList();
+    final meterSpec = cover != null &&
+            original.hasMeterInfoPosition &&
+            original.meterInfoPage == cropPage
+        ? MeterInfoBurnSpec(
+            dx: original.meterInfoDx!,
+            dy: original.meterInfoDy!,
+            waterMeterNo: cover.waterMeterNo,
+            electricMeterNo: cover.electricMeterNo,
+          )
+        : null;
+
+    final burned = (pageMarkers.isEmpty && meterSpec == null)
+        ? baseImage
+        : await MarkerBurnService.burnMarkersOnImage(
+            imageBytes: baseImage,
+            markers: pageMarkers,
+            meterInfo: meterSpec,
+          );
+
+    if (original.isImage) {
+      return DrawingPdf(
+        id: original.id,
+        fileName: original.fileName,
+        bytes: burned,
+        addedAt: original.addedAt,
+        mimeType: 'image/png',
+        role: original.role,
+      );
+    }
+    final newPdfBytes = await MarkerBurnService.buildPdfFromImages([burned]);
+    return DrawingPdf(
+      id: original.id,
+      fileName: original.fileName,
+      bytes: newPdfBytes,
+      addedAt: original.addedAt,
+      mimeType: 'application/pdf',
+      role: original.role,
+    );
+  }
+
   /// 複数の図面について、マーカー・メーター情報付きの書き出し用DrawingPdfリストを作る。
   static Future<List<DrawingPdf>> buildAll(
     List<DrawingPdf> originals,
@@ -142,6 +238,32 @@ class DrawingExportBuilder {
 
       final markers = markersForPdf(original.id);
       final needsMeterInfo = cover != null && original.hasMeterInfoPosition;
+
+      if (original.hasCrop) {
+        // 切り抜き図面: cropPage ページを切り抜いた1枚に、マーカー・
+        // メーター情報(切り抜き後座標系)を焼き込んで使う。
+        final cropPage = original.isImage ? 1 : (original.cropPage ?? 1);
+        final baseImage = await _croppedBaseImage(original);
+        final pageMarkers =
+            markers.where((m) => m.pageNumber == cropPage).toList();
+        final meterSpec =
+            needsMeterInfo && original.meterInfoPage == cropPage
+                ? MeterInfoBurnSpec(
+                    dx: original.meterInfoDx!,
+                    dy: original.meterInfoDy!,
+                    waterMeterNo: cover.waterMeterNo,
+                    electricMeterNo: cover.electricMeterNo,
+                  )
+                : null;
+        result[role] = (pageMarkers.isEmpty && meterSpec == null)
+            ? baseImage
+            : await MarkerBurnService.burnMarkersOnImage(
+                imageBytes: baseImage,
+                markers: pageMarkers,
+                meterInfo: meterSpec,
+              );
+        continue;
+      }
 
       if (original.isImage) {
         final meterSpec = needsMeterInfo && original.meterInfoPage == 1

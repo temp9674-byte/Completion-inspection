@@ -88,6 +88,11 @@ class ProjectProvider extends ChangeNotifier {
         meterInfoDx: oldDrawing.meterInfoDx,
         meterInfoDy: oldDrawing.meterInfoDy,
         role: oldDrawing.role,
+        cropPage: oldDrawing.cropPage,
+        cropLeft: oldDrawing.cropLeft,
+        cropTop: oldDrawing.cropTop,
+        cropRight: oldDrawing.cropRight,
+        cropBottom: oldDrawing.cropBottom,
       );
       await StorageService.drawingsBox.put(newPdfId, newDrawing);
     }
@@ -298,6 +303,53 @@ class ProjectProvider extends ChangeNotifier {
       await _touchAndSave();
     }
     return result;
+  }
+
+  /// 元図面の一部を切り抜いた図面を新規追加する(切り抜きエディタ用)。
+  ///
+  /// bytes は元図面のバイト列をコピーして保持し、表示・書き出し時に
+  /// 切り抜き範囲が適用される。ファイル名は「元名_役割名」(役割未設定
+  /// の場合は「元名_切り抜き」)とし、一覧で見分けられるようにする。
+  /// 4分割プリセットのように複数件を一括作成する場合は [specs] に
+  /// 複数渡す。作成した図面のリストを返す。
+  Future<List<DrawingPdf>> addCroppedDrawings(
+    DrawingPdf source,
+    List<DrawingCropSpec> specs,
+  ) async {
+    final created = <DrawingPdf>[];
+    for (final spec in specs) {
+      final roleLabel =
+          spec.role != null ? DrawingRole.labelOf(spec.role) : '切り抜き';
+      final drawing = DrawingPdf(
+        id: _uuid.v4(),
+        fileName: _croppedFileName(source.fileName, roleLabel),
+        bytes: Uint8List.fromList(source.bytes),
+        addedAt: DateTime.now(),
+        mimeType: source.mimeType,
+        role: spec.role,
+        cropPage: spec.page,
+        cropLeft: spec.left.clamp(0.0, 1.0),
+        cropTop: spec.top.clamp(0.0, 1.0),
+        cropRight: spec.right.clamp(0.0, 1.0),
+        cropBottom: spec.bottom.clamp(0.0, 1.0),
+      );
+      await StorageService.drawingsBox.put(drawing.id, drawing);
+      _current.pdfIds.add(drawing.id);
+      created.add(drawing);
+    }
+    if (created.isNotEmpty) {
+      await _touchAndSave();
+    }
+    return created;
+  }
+
+  /// 切り抜き図面のファイル名を作る(例: 平面図.pdf → 平面図_平面図1階.pdf)。
+  static String _croppedFileName(String sourceName, String suffix) {
+    final dotIndex = sourceName.lastIndexOf('.');
+    if (dotIndex <= 0) return '${sourceName}_$suffix';
+    final base = sourceName.substring(0, dotIndex);
+    final ext = sourceName.substring(dotIndex);
+    return '${base}_$suffix$ext';
   }
 
   /// 図面の役割タグを手動で変更する(書き出し画面での手動割り当て修正用)。

@@ -56,23 +56,29 @@ class ExcelTemplateService {
       'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
   static const String _aNs = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 
-  /// テンプレートの画像枠(drawing1.xml内に8個ある<twoCellAnchor>)のうち、
-  /// 先頭7個(rId1〜rId7)に [DrawingRole] の7種類の役割タグを順番に割り当てる。
+  /// テンプレートの画像枠(drawing1.xml内に8個ある<twoCellAnchor>)への
+  /// 役割タグ割り当て。枠ごとに候補役割の優先リストを持ち、
+  /// drawingImagesByRole に存在する最初の役割の画像を使う。
   ///
-  /// 【設計上の制約】テンプレートには画像枠が8個あるが、アプリ側の役割タグは
-  /// 7種類(平面図1階/2階/3階・配置図・立面図・基礎伏図・その他)しか無いため、
-  /// 8番目の枠(rId8)は常に空欄(枠ごと削除)として扱う。
+  /// 割り当て: rId1=平面図1階 / rId2=平面図2階 / rId3=平面図3階 /
+  /// rId4=配置図 / rId5=立面図1 / rId6=立面図2 / rId7=基礎伏図 /
+  /// rId8=立面図3。
+  ///
+  /// 【フォールバック】3階建ては少ないため、平面図3階の画像が無い場合は
+  /// rId3枠に立面図4を入れ、それも無ければ「その他」を入れる。
+  /// どの枠にも入らなかった役割の画像は単に差し込まれない
+  /// (ZIP書き出し等では引き続き全件を参照できる)。
   /// 同じ役割タグが複数の図面に付いている場合も、Excelに差し込めるのは
-  /// 役割ごとに1枚のみ(呼び出し側が渡した [Map] の値)。差し込まれなかった
-  /// 図面は従来通りZIP書き出し等では引き続き全件を参照できる。
-  static const Map<String, String> _rIdToRole = {
-    'rId1': DrawingRole.floor1,
-    'rId2': DrawingRole.floor2,
-    'rId3': DrawingRole.floor3,
-    'rId4': DrawingRole.sitePlan,
-    'rId5': DrawingRole.elevation,
-    'rId6': DrawingRole.other,
-    'rId7': DrawingRole.foundation,
+  /// 役割ごとに1枚のみ(呼び出し側が渡した [Map] の値)。
+  static const Map<String, List<String>> _rIdToRoleCandidates = {
+    'rId1': [DrawingRole.floor1],
+    'rId2': [DrawingRole.floor2],
+    'rId3': [DrawingRole.floor3, DrawingRole.elevation4, DrawingRole.other],
+    'rId4': [DrawingRole.sitePlan],
+    'rId5': [DrawingRole.elevation],
+    'rId6': [DrawingRole.elevation2],
+    'rId7': [DrawingRole.foundation],
+    'rId8': [DrawingRole.elevation3],
   };
 
   /// テンプレート側で用意している点検項目行の最大数(2〜501行目 = No.1〜500)。
@@ -92,8 +98,9 @@ class ExcelTemplateService {
 
   /// テンプレートを読み込み、cover / items の内容を反映した xlsx バイト列を返す。
   ///
-  /// [drawingImagesByRole] を渡すと、テンプレートの固定サンプル画像(平面図・
-  /// 配置図・立面図の6枠)を該当する役割タグの画像に差し替える。
+  /// [drawingImagesByRole] を渡すと、テンプレートの固定サンプル画像
+  /// (8枠)を該当する役割タグの画像に差し替える
+  /// (枠と役割の対応・フォールバックは [_rIdToRoleCandidates] 参照)。
   /// キーは [DrawingRole] の定数、値は焼き込み済みのPNG/JPEG画像バイト列。
   /// 指定しない(null/空)場合やマップに該当する役割が無い枠は、サンプル画像を
   /// 削除して空欄にする(枠ごと取り除く)。
@@ -415,13 +422,23 @@ class ExcelTemplateService {
       final rId = blip?.getAttribute('embed', namespace: _rNs);
       if (rId == null) continue;
 
-      final role = _rIdToRole[rId];
-      final replacementBytes = role == null ? null : roleImages[role];
+      // 候補役割の優先順に、画像が渡されている最初の役割を採用する
+      // (例: 平面図3階が無ければ立面図4→その他の順でrId3枠に入れる)。
+      String? role;
+      Uint8List? replacementBytes;
+      for (final candidate in _rIdToRoleCandidates[rId] ?? const <String>[]) {
+        final bytes = roleImages[candidate];
+        if (bytes != null) {
+          role = candidate;
+          replacementBytes = bytes;
+          break;
+        }
+      }
       final fileName = rIdToFileName[rId];
 
       if (replacementBytes == null || fileName == null) {
-        // この枠に割り当てる図面が無い(役割タグ未対応の枠7・8も含む)ので
-        // サンプル画像ごと枠を削除して空欄にする。
+        // この枠に割り当てる図面が無いので、サンプル画像ごと枠を
+        // 削除して空欄にする。
         anchorsToRemove.add(anchor);
         continue;
       }
