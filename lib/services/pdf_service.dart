@@ -33,10 +33,16 @@ class PdfService {
 
     final List<DrawingPdf> picked = [];
     final List<String> skipped = [];
+    final List<String> failed = [];
 
     for (final file in result.files) {
       final bytes = file.bytes;
-      if (bytes == null || bytes.isEmpty) continue;
+      if (bytes == null || bytes.isEmpty) {
+        // Google Drive等、端末に実体のないファイルはbytesが空で返ることがある。
+        // 無言でスキップせず、読み込み失敗として呼び出し側に伝える。
+        failed.add(file.name);
+        continue;
+      }
 
       if (bytes.length > recommendedMaxFileSizeBytes) {
         skipped.add(file.name);
@@ -52,7 +58,7 @@ class PdfService {
       ));
     }
 
-    return PdfPickResult(pdfs: picked, skippedTooLarge: skipped);
+    return PdfPickResult(pdfs: picked, skippedTooLarge: skipped, failedToRead: failed);
   }
 
   /// カメラで写真を1枚撮影し、DrawingPdf として返す(取り消し時はnull)。
@@ -75,10 +81,14 @@ class PdfService {
   static Future<PdfPickResult> _toPickResult(List<XFile> files) async {
     final List<DrawingPdf> picked = [];
     final List<String> skipped = [];
+    final List<String> failed = [];
 
     for (final file in files) {
       final bytes = await file.readAsBytes();
-      if (bytes.isEmpty) continue;
+      if (bytes.isEmpty) {
+        failed.add(file.name);
+        continue;
+      }
 
       if (bytes.length > recommendedMaxFileSizeBytes) {
         skipped.add(file.name);
@@ -94,7 +104,7 @@ class PdfService {
       ));
     }
 
-    return PdfPickResult(pdfs: picked, skippedTooLarge: skipped);
+    return PdfPickResult(pdfs: picked, skippedTooLarge: skipped, failedToRead: failed);
   }
 
   static String _guessImageMimeType(String fileName) {
@@ -106,9 +116,15 @@ class PdfService {
   }
 }
 
-/// ファイル選択結果(取り込めたファイルと、サイズ上限超えでスキップしたファイル名)
+/// ファイル選択結果(取り込めたファイル、サイズ上限超えでスキップしたファイル名、
+/// 読み込みに失敗したファイル名)
 class PdfPickResult {
   final List<DrawingPdf> pdfs;
   final List<String> skippedTooLarge;
-  PdfPickResult({required this.pdfs, required this.skippedTooLarge});
+  final List<String> failedToRead;
+  PdfPickResult({
+    required this.pdfs,
+    required this.skippedTooLarge,
+    this.failedToRead = const [],
+  });
 }

@@ -257,22 +257,22 @@ class ProjectProvider extends ChangeNotifier {
     return DrawingRole.other;
   }
 
-  /// PDFを選択して追加する。サイズ上限を超えてスキップされたファイル名を返す。
-  Future<List<String>> pickAndAddPdfs() async {
+  /// PDFを選択して追加する。選択結果(上限超え・読み込み失敗のファイル名を含む)を返す。
+  Future<PdfPickResult> pickAndAddPdfs() async {
     final result = await PdfService.pickPdfs();
-    if (result.pdfs.isEmpty) return result.skippedTooLarge;
+    if (result.pdfs.isEmpty) return result;
     for (final pdf in result.pdfs) {
       pdf.role ??= autoRoleForNextDrawing();
       await StorageService.drawingsBox.put(pdf.id, pdf);
       _current.pdfIds.add(pdf.id);
     }
     await _touchAndSave();
-    return result.skippedTooLarge;
+    return result;
   }
 
   /// カメラで写真を1枚撮影し、図面として追加する。サイズ上限を超えてスキップされた
   /// ファイル名を返す(通常は空)。撮影をキャンセルした場合は何も追加しない。
-  Future<List<String>> takePhotoAndAdd() async {
+  Future<PdfPickResult> takePhotoAndAdd() async {
     final result = await PdfService.takePhoto();
     for (final pdf in result.pdfs) {
       pdf.role ??= autoRoleForNextDrawing();
@@ -282,12 +282,12 @@ class ProjectProvider extends ChangeNotifier {
     if (result.pdfs.isNotEmpty) {
       await _touchAndSave();
     }
-    return result.skippedTooLarge;
+    return result;
   }
 
   /// 写真ライブラリから複数の写真を選択して図面として追加する。
   /// サイズ上限を超えてスキップされたファイル名を返す。
-  Future<List<String>> pickPhotosFromGalleryAndAdd() async {
+  Future<PdfPickResult> pickPhotosFromGalleryAndAdd() async {
     final result = await PdfService.pickPhotosFromGallery();
     for (final pdf in result.pdfs) {
       pdf.role ??= autoRoleForNextDrawing();
@@ -297,7 +297,7 @@ class ProjectProvider extends ChangeNotifier {
     if (result.pdfs.isNotEmpty) {
       await _touchAndSave();
     }
-    return result.skippedTooLarge;
+    return result;
   }
 
   /// 図面の役割タグを手動で変更する(書き出し画面での手動割り当て修正用)。

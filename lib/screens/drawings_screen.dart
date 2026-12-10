@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:pdfx/pdfx.dart';
 import '../providers/project_provider.dart';
+import '../services/pdf_service.dart';
 import '../models/drawing_pdf.dart';
 import '../models/pdf_marker.dart';
 import '../widgets/confirm_delete_dialog.dart';
@@ -14,29 +15,38 @@ import '../widgets/meter_info_overlay.dart';
 class DrawingsScreen extends StatelessWidget {
   const DrawingsScreen({super.key});
 
-  Future<void> _addPdf(BuildContext context) async {
-    final skipped = await context.read<ProjectProvider>().pickAndAddPdfs();
-    if (skipped.isNotEmpty && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+  /// 取り込めなかったファイルがあれば理由を表示する(無言で終わらせない)。
+  void _showPickMessages(BuildContext context, PdfPickResult result) {
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (result.skippedTooLarge.isNotEmpty) {
+      messenger.showSnackBar(
         SnackBar(
-          content: Text('容量が大きすぎるため取り込めませんでした(上限50MB): ${skipped.join('、')}'),
+          content: Text('容量が大きすぎるため取り込めませんでした(上限50MB): ${result.skippedTooLarge.join('、')}'),
           backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
+    if (result.failedToRead.isNotEmpty) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('ファイルを読み込めませんでした: ${result.failedToRead.join('、')}\nGoogle Drive等のファイルは、先に端末へダウンロードしてから追加してください。'),
+          backgroundColor: Colors.redAccent,
+          duration: Duration(seconds: 6),
         ),
       );
     }
   }
 
+  Future<void> _addPdf(BuildContext context) async {
+    final result = await context.read<ProjectProvider>().pickAndAddPdfs();
+    if (context.mounted) _showPickMessages(context, result);
+  }
+
   Future<void> _takePhoto(BuildContext context) async {
     try {
-      final skipped = await context.read<ProjectProvider>().takePhotoAndAdd();
-      if (skipped.isNotEmpty && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('容量が大きすぎるため取り込めませんでした(上限50MB): ${skipped.join('、')}'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
+      final result = await context.read<ProjectProvider>().takePhotoAndAdd();
+      if (context.mounted) _showPickMessages(context, result);
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -48,15 +58,8 @@ class DrawingsScreen extends StatelessWidget {
 
   Future<void> _pickPhotosFromGallery(BuildContext context) async {
     try {
-      final skipped = await context.read<ProjectProvider>().pickPhotosFromGalleryAndAdd();
-      if (skipped.isNotEmpty && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('容量が大きすぎるため取り込めませんでした(上限50MB): ${skipped.join('、')}'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
+      final result = await context.read<ProjectProvider>().pickPhotosFromGalleryAndAdd();
+      if (context.mounted) _showPickMessages(context, result);
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
