@@ -568,42 +568,40 @@ class _MarkerModeBarState extends State<MarkerModeBar> {
   }
 }
 
-/// 新規マーカー配置時、番号タイプの場合のみ番号を確認・編集するための
-/// 小さなダイアログ(指摘内容の自由入力欄はなし)。
-Future<int?> _showNumberInputDialog(BuildContext context, int suggestedNumber, int colorValue) {
-  final controller = TextEditingController(text: '$suggestedNumber');
-  return showDialog<int>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Row(
-        children: [
-          CircleAvatar(
-            radius: 14,
-            backgroundColor: Color(colorValue),
-            child: const Icon(Icons.edit, color: Colors.white, size: 14),
+/// 番号マーカーの番号を手動変更する際、案件内の他のマーカーと重複していないか
+/// 確認し、重複する場合は警告ダイアログを出してから確定するかどうかを尋ねる。
+Future<void> _applyMarkerNumberChange(
+  BuildContext context,
+  ProjectProvider provider,
+  PdfMarker marker,
+  int newNumber,
+) async {
+  if (newNumber == marker.number) return;
+  if (provider.isMarkerNumberTaken(newNumber, excludeMarkerId: marker.id)) {
+    if (!context.mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('番号の重複'),
+        content: Text(
+          '番号「$newNumber」はこの案件内の他のマーカーですでに使われています。\n'
+          'このまま重複させて変更しますか?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
           ),
-          const SizedBox(width: 10),
-          const Text('番号を配置'),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('変更する'),
+          ),
         ],
       ),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        keyboardType: TextInputType.number,
-        decoration: const InputDecoration(
-          labelText: '番号',
-          border: OutlineInputBorder(),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('キャンセル')),
-        ElevatedButton(
-          onPressed: () => Navigator.pop(context, int.tryParse(controller.text) ?? suggestedNumber),
-          child: const Text('配置する'),
-        ),
-      ],
-    ),
-  );
+    );
+    if (ok != true) return;
+  }
+  await provider.updateMarkerNumber(marker.id, newNumber);
 }
 
 /// PDFプレビュー画面。ページをタップすると選択中のマーカーを配置できる。
@@ -698,19 +696,13 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
 
   Future<void> _onTapAddMarker(double dx, double dy) async {
     final provider = context.read<ProjectProvider>();
-    int? number;
-    if (_draft.markerType == PdfMarker.typeNumber) {
-      final suggested = provider.nextMarkerNumber(widget.pdf.id);
-      number = await _showNumberInputDialog(context, suggested, _draft.colorValue);
-      if (number == null) return; // キャンセル
-    }
-    if (!mounted) return;
+    // 番号は案件全体の通し番号で自動採番し、タップで即配置する。
+    // 番号を変更したい場合はマーカーをタップして編集ダイアログから行う。
     await provider.addMarker(
       pdfId: widget.pdf.id,
       pageNumber: _pageIndex,
       dx: dx,
       dy: dy,
-      number: number,
       markerType: _draft.markerType,
       shape: _draft.shape,
       colorValue: _draft.colorValue,
@@ -733,7 +725,7 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
         shape: result.shape,
       );
       if (result.markerType == PdfMarker.typeNumber) {
-        await provider.updateMarkerNumber(marker.id, result.number);
+        await _applyMarkerNumberChange(context, provider, marker, result.number);
       }
     } else if (result.action == 'reset_label') {
       await provider.updateMarkerStyle(
@@ -744,7 +736,7 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
         shape: result.shape,
       );
       if (result.markerType == PdfMarker.typeNumber) {
-        await provider.updateMarkerNumber(marker.id, result.number);
+        await _applyMarkerNumberChange(context, provider, marker, result.number);
       }
       await provider.resetMarkerLabelOffset(marker.id);
     } else if (result.action == 'delete') {
@@ -968,19 +960,13 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
 
   Future<void> _onTapAddMarker(double dx, double dy) async {
     final provider = context.read<ProjectProvider>();
-    int? number;
-    if (_draft.markerType == PdfMarker.typeNumber) {
-      final suggested = provider.nextMarkerNumber(widget.drawing.id);
-      number = await _showNumberInputDialog(context, suggested, _draft.colorValue);
-      if (number == null) return; // キャンセル
-    }
-    if (!mounted) return;
+    // 番号は案件全体の通し番号で自動採番し、タップで即配置する。
+    // 番号を変更したい場合はマーカーをタップして編集ダイアログから行う。
     await provider.addMarker(
       pdfId: widget.drawing.id,
       pageNumber: 1,
       dx: dx,
       dy: dy,
-      number: number,
       markerType: _draft.markerType,
       shape: _draft.shape,
       colorValue: _draft.colorValue,
@@ -1003,7 +989,7 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
         shape: result.shape,
       );
       if (result.markerType == PdfMarker.typeNumber) {
-        await provider.updateMarkerNumber(marker.id, result.number);
+        await _applyMarkerNumberChange(context, provider, marker, result.number);
       }
     } else if (result.action == 'reset_label') {
       await provider.updateMarkerStyle(
@@ -1014,7 +1000,7 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
         shape: result.shape,
       );
       if (result.markerType == PdfMarker.typeNumber) {
-        await provider.updateMarkerNumber(marker.id, result.number);
+        await _applyMarkerNumberChange(context, provider, marker, result.number);
       }
       await provider.resetMarkerLabelOffset(marker.id);
     } else if (result.action == 'delete') {

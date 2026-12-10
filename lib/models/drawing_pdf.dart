@@ -26,6 +26,12 @@ class DrawingPdf extends HiveObject {
   double? meterInfoDx;
   double? meterInfoDy;
 
+  // ---- Excel出力時の図面差し替え用「役割タグ」 ----
+  // テンプレートのどの枠(平面図1階/2階/3階・配置図・立面図・その他)に
+  // この図面を割り当てるかを表す。null の場合は未割り当て(取り込み順に
+  // よる自動割り当てロジックに委ねる)。値は [DrawingRole] の定数を使う。
+  String? role;
+
   DrawingPdf({
     required this.id,
     required this.fileName,
@@ -35,6 +41,7 @@ class DrawingPdf extends HiveObject {
     this.meterInfoPage,
     this.meterInfoDx,
     this.meterInfoDy,
+    this.role,
   });
 
   /// メーター情報(水道・電気メーター№)の表示位置が設定済みか
@@ -56,6 +63,38 @@ class DrawingPdf extends HiveObject {
     }
     return '${mb.toStringAsFixed(1)} MB';
   }
+}
+
+/// Excel出力時の図面差し替えで使う「役割タグ」の定数・表示名・並び順。
+/// テンプレート(inspection_template.xlsx)側の画像枠に対応する。
+class DrawingRole {
+  static const String floor1 = 'floor1'; // 平面図1階
+  static const String floor2 = 'floor2'; // 平面図2階
+  static const String floor3 = 'floor3'; // 平面図3階
+  static const String sitePlan = 'site_plan'; // 配置図
+  static const String elevation = 'elevation'; // 立面図
+  static const String other = 'other'; // その他
+
+  /// 取り込み順の自動割り当てで使う順序(1枚目→2枚目…の順にこの配列を適用)
+  static const List<String> autoAssignOrder = [
+    floor1,
+    floor2,
+    floor3,
+    sitePlan,
+    elevation,
+    other,
+  ];
+
+  static const Map<String, String> labels = {
+    floor1: '平面図1階',
+    floor2: '平面図2階',
+    floor3: '平面図3階',
+    sitePlan: '配置図',
+    elevation: '立面図',
+    other: 'その他',
+  };
+
+  static String labelOf(String? role) => labels[role] ?? '未割り当て';
 }
 
 class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
@@ -85,13 +124,16 @@ class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
       meterInfoPage: fields[5] as int?,
       meterInfoDx: fields[6] as double?,
       meterInfoDy: fields[7] as double?,
+      // 追加フィールド。旧データ(フィールドが存在しない)はnull
+      // (未割り当て=取り込み順による自動割り当てロジックに委ねる)。
+      role: fields[8] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, DrawingPdf obj) {
     writer
-      ..writeByte(8)
+      ..writeByte(9)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -107,6 +149,8 @@ class DrawingPdfAdapter extends TypeAdapter<DrawingPdf> {
       ..writeByte(6)
       ..write(obj.meterInfoDx)
       ..writeByte(7)
-      ..write(obj.meterInfoDy);
+      ..write(obj.meterInfoDy)
+      ..writeByte(8)
+      ..write(obj.role);
   }
 }

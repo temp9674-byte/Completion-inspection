@@ -139,7 +139,15 @@ class InspectionProject extends HiveObject {
   /// この案件を複製する。表紙情報・添付図面・写真はそのまま引き継ぎ、
   /// 点検リストの「各所」「是正指示事項」の入力内容だけをクリアした
   /// 新しい案件を作成する(項目数・番号はそのまま維持)。
-  InspectionProject duplicateClearingItems(String newId) {
+  ///
+  /// [newPdfIds] を指定した場合はそれを複製後のpdfIdsとして使う
+  /// (呼び出し側で図面・マーカーの実体を複製した新しいIDのリストを渡すため)。
+  /// 省略した場合は元のpdfIdsをそのままコピーする(実体は共有されるので
+  /// 呼び出し側で図面を複製しない場合のみ使うこと)。
+  InspectionProject duplicateClearingItems(
+    String newId, {
+    List<String>? newPdfIds,
+  }) {
     final now = DateTime.now();
     return InspectionProject(
       id: newId,
@@ -160,7 +168,7 @@ class InspectionProject extends HiveObject {
       items: items
           .map((e) => InspectionItem(no: e.no, place: '', note: ''))
           .toList(),
-      pdfIds: List<String>.from(pdfIds),
+      pdfIds: newPdfIds ?? List<String>.from(pdfIds),
       createdAt: now,
       updatedAt: now,
     );

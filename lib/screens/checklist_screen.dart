@@ -626,12 +626,49 @@ class _NoteDropdownState extends State<_NoteDropdown> {
       MaterialPageRoute(builder: (_) => NoteTemplatePickerScreen(place: place)),
     );
     if (selected == null || !mounted) return;
-    _noteController.text = selected;
+
+    final existing = _noteController.text;
+    String finalText = selected;
+
+    // 入力済みの是正指示事項がある場合は、追記/置き換え/キャンセルを確認する
+    if (existing.trim().isNotEmpty) {
+      final action = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('定型文の挿入'),
+          content: Text(
+            '入力済みの是正指示事項があります。\n'
+            '「$selected」\n'
+            'をどのように反映しますか?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'cancel'),
+              child: const Text('キャンセル'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'append'),
+              child: const Text('追記する'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, 'replace'),
+              child: const Text('置き換える'),
+            ),
+          ],
+        ),
+      );
+      if (action == null || action == 'cancel' || !mounted) return;
+      if (action == 'append') {
+        finalText = '$existing\n$selected';
+      }
+    }
+
+    _noteController.text = finalText;
     _noteController.selection = TextSelection.collapsed(
-      offset: selected.length,
+      offset: finalText.length,
     );
-    widget.provider.updateItem(widget.item.no, note: selected);
-    widget.provider.recordNoteUsed(place, selected);
+    widget.provider.updateItem(widget.item.no, note: finalText);
+    widget.provider.recordNoteUsed(place, finalText);
   }
 
   Future<void> _registerAsTemplate() async {

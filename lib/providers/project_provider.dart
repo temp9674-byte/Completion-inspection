@@ -61,10 +61,69 @@ class ProjectProvider extends ChangeNotifier {
   /// 指定した案件を複製する。表紙情報・添付図面・写真・マーカーはそのまま
   /// 引き継ぎ、点検リストの「各所」「是正指示事項」の入力内容だけをクリア
   /// した新しい案件を作成して、それを現在の案件に切り替える。
+  ///
+  /// 図面(DrawingPdf)・マーカー(PdfMarker)は元の案件と実体を共有せず、
+  /// 新しいIDで複製する(複製側で図面を削除しても元の案件に影響しないように
+  /// するため)。
   Future<InspectionProject> duplicateProject(String sourceId) async {
     final source = StorageService.projectsBox.get(sourceId);
     if (source == null) return _current;
-    final newProject = source.duplicateClearingItems(_uuid.v4());
+
+    // 図面(DrawingPdf)を実体ごと複製し、旧ID→新IDの対応表を作る
+    final Map<String, String> pdfIdMap = {};
+    final newPdfIds = <String>[];
+    for (final oldPdfId in source.pdfIds) {
+      final oldDrawing = StorageService.drawingsBox.get(oldPdfId);
+      if (oldDrawing == null) continue;
+      final newPdfId = _uuid.v4();
+      pdfIdMap[oldPdfId] = newPdfId;
+      newPdfIds.add(newPdfId);
+      final newDrawing = DrawingPdf(
+        id: newPdfId,
+        fileName: oldDrawing.fileName,
+        bytes: Uint8List.fromList(oldDrawing.bytes),
+        addedAt: oldDrawing.addedAt,
+        mimeType: oldDrawing.mimeType,
+        meterInfoPage: oldDrawing.meterInfoPage,
+        meterInfoDx: oldDrawing.meterInfoDx,
+        meterInfoDy: oldDrawing.meterInfoDy,
+        role: oldDrawing.role,
+      );
+      await StorageService.drawingsBox.put(newPdfId, newDrawing);
+    }
+
+    // マーカー(PdfMarker)も実体ごと複製し、pdfIdを新しいものに付け替える
+    for (final entry in pdfIdMap.entries) {
+      final oldPdfId = entry.key;
+      final newPdfId = entry.value;
+      final oldMarkers = StorageService.markersBox.values
+          .where((m) => m.pdfId == oldPdfId)
+          .toList();
+      for (final m in oldMarkers) {
+        final newMarker = PdfMarker(
+          id: _uuid.v4(),
+          pdfId: newPdfId,
+          pageNumber: m.pageNumber,
+          dx: m.dx,
+          dy: m.dy,
+          number: m.number,
+          note: m.note,
+          createdAt: m.createdAt,
+          colorValue: m.colorValue,
+          size: m.size,
+          markerType: m.markerType,
+          shape: m.shape,
+          labelDx: m.labelDx,
+          labelDy: m.labelDy,
+        );
+        await StorageService.markersBox.put(newMarker.id, newMarker);
+      }
+    }
+
+    final newProject = source.duplicateClearingItems(
+      _uuid.v4(),
+      newPdfIds: newPdfIds,
+    );
     await StorageService.projectsBox.put(newProject.id, newProject);
     _current = newProject;
     notifyListeners();
@@ -184,11 +243,25 @@ class ProjectProvider extends ChangeNotifier {
   }
 
   // ---- PDF管理 ----
+
+  /// 現在の案件に取り込み済みの図面の数を基準に、次に追加する図面へ
+  /// 自動的に割り当てる役割タグを決める(1枚目=平面図1階、2枚目=平面図2階…)。
+  /// [DrawingRole.autoAssignOrder] の範囲を超える場合は「その他」とする。
+  /// 書き出し画面等で「次に取り込む図面の推奨役割」を表示する用途にも使えるよう
+  /// 公開メソッドにしている。
+  String autoRoleForNextDrawing() {
+    final order = DrawingRole.autoAssignOrder;
+    final index = _current.pdfIds.length;
+    if (index < order.length) return order[index];
+    return DrawingRole.other;
+  }
+
   /// PDFを選択して追加する。サイズ上限を超えてスキップされたファイル名を返す。
   Future<List<String>> pickAndAddPdfs() async {
     final result = await PdfService.pickPdfs();
     if (result.pdfs.isEmpty) return result.skippedTooLarge;
     for (final pdf in result.pdfs) {
+      pdf.role ??= autoRoleForNextDrawing();
       await StorageService.drawingsBox.put(pdf.id, pdf);
       _current.pdfIds.add(pdf.id);
     }
@@ -201,6 +274,7 @@ class ProjectProvider extends ChangeNotifier {
   Future<List<String>> takePhotoAndAdd() async {
     final result = await PdfService.takePhoto();
     for (final pdf in result.pdfs) {
+      pdf.role ??= autoRoleForNextDrawing();
       await StorageService.drawingsBox.put(pdf.id, pdf);
       _current.pdfIds.add(pdf.id);
     }
@@ -215,6 +289,7 @@ class ProjectProvider extends ChangeNotifier {
   Future<List<String>> pickPhotosFromGalleryAndAdd() async {
     final result = await PdfService.pickPhotosFromGallery();
     for (final pdf in result.pdfs) {
+      pdf.role ??= autoRoleForNextDrawing();
       await StorageService.drawingsBox.put(pdf.id, pdf);
       _current.pdfIds.add(pdf.id);
     }
@@ -222,6 +297,15 @@ class ProjectProvider extends ChangeNotifier {
       await _touchAndSave();
     }
     return result.skippedTooLarge;
+  }
+
+  /// 図面の役割タグを手動で変更する(書き出し画面での手動割り当て修正用)。
+  Future<void> setDrawingRole(String pdfId, String? role) async {
+    final drawing = StorageService.drawingsBox.get(pdfId);
+    if (drawing == null) return;
+    drawing.role = role;
+    await drawing.save();
+    notifyListeners();
   }
 
   /// 指定した図面の「メーター情報(水道№・電気№)」自動表示位置を設定する
@@ -278,11 +362,30 @@ class ProjectProvider extends ChangeNotifier {
     return list;
   }
 
-  /// 指定PDF内で次に振るべき番号(既存マーカーの最大値+1、全ページ通し番号)
-  int nextMarkerNumber(String pdfId) {
-    final list = markersForPdf(pdfId);
+  /// 現在の案件に含まれる全図面のマーカーを集めたリスト(案件全体の
+  /// マーカー一覧。重複チェックや通し番号の算出に使う)。
+  List<PdfMarker> markersForCurrentProject() {
+    final pdfIdSet = _current.pdfIds.toSet();
+    return StorageService.markersBox.values
+        .where((m) => pdfIdSet.contains(m.pdfId))
+        .toList();
+  }
+
+  /// 案件全体で次に振るべき番号(案件内の全図面を通した既存マーカーの
+  /// 最大値+1)。[pdfId] は今後の拡張(図面ごとの特別扱い)のため引数と
+  /// して残しているが、現在の実装では使用しない(常に案件全体で算出する)。
+  int nextMarkerNumber([String? pdfId]) {
+    final list = markersForCurrentProject();
     if (list.isEmpty) return 1;
     return list.map((m) => m.number).reduce((a, b) => a > b ? a : b) + 1;
+  }
+
+  /// 指定した番号が、案件内の他のマーカー(自分自身を除く)ですでに
+  /// 使われているかどうかを調べる。手動で番号を編集する際の重複警告に使う。
+  bool isMarkerNumberTaken(int number, {String? excludeMarkerId}) {
+    return markersForCurrentProject().any(
+      (m) => m.number == number && m.id != excludeMarkerId,
+    );
   }
 
   Future<PdfMarker> addMarker({
