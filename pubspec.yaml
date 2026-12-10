@@ -44,6 +44,10 @@ dependencies:
   hive: 2.2.3
   hive_flutter: 1.1.0
   shared_preferences: 2.5.3
+  # Hive Box破損時の自動復旧(隔離ファイル作成)に使用。従来から
+  # hive_flutterの依存先として間接的に利用されていたパッケージを
+  # 明示的な依存関係として宣言するだけで、解決済みバージョンは変わらない。
+  path_provider: 2.1.4
 
   # Excel generation
   excel: 4.0.6

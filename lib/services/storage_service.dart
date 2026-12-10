@@ -1,4 +1,8 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode, debugPrint;
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 import '../models/cover_info.dart';
 import '../models/inspection_item.dart';
 import '../models/drawing_pdf.dart';
@@ -7,6 +11,19 @@ import '../models/inspection_project.dart';
 import '../models/pdf_marker.dart';
 
 /// Hiveの初期化とBox管理を一元化するサービス
+///
+/// 【優先10: データ消失対策】
+/// 端末の予期せぬ強制終了・ストレージ異常等でHiveのBoxファイルが破損すると、
+/// 何も対策しない場合は次回起動時に例外が発生してアプリが一切起動できなく
+/// なり(＝すべての案件データに二度とアクセスできなくなる)、結果として
+/// 「データ消失」と同等の被害になってしまう。
+///
+/// これを防ぐため、各Boxを開く際に破損(HiveError)を検知した場合は、
+/// 壊れたファイルを削除せず「.corrupted-日時」というファイル名にリネームして
+/// 隔離した上で、同名の空のBoxを新規に作り直してアプリ自体は正常に起動
+/// できるようにする。隔離したファイルは自動削除しないため、万が一の際は
+/// 開発者がアプリのドキュメントディレクトリから手動でサルベージすることも
+/// 可能(ユーザー操作では削除されない)。
 class StorageService {
   static const String projectsBoxName = 'projects';
   static const String placeNotesBoxName = 'place_notes';
@@ -43,11 +60,11 @@ class StorageService {
       Hive.registerAdapter(PdfMarkerAdapter());
     }
 
-    projectsBox = await Hive.openBox<InspectionProject>(projectsBoxName);
-    placeNotesBox = await Hive.openBox<PlaceNotes>(placeNotesBoxName);
-    drawingsBox = await Hive.openBox<DrawingPdf>(drawingsBoxName);
-    markersBox = await Hive.openBox<PdfMarker>(markersBoxName);
-    settingsBox = await Hive.openBox(settingsBoxName);
+    projectsBox = await _openBoxSafely<InspectionProject>(projectsBoxName);
+    placeNotesBox = await _openBoxSafely<PlaceNotes>(placeNotesBoxName);
+    drawingsBox = await _openBoxSafely<DrawingPdf>(drawingsBoxName);
+    markersBox = await _openBoxSafely<PdfMarker>(markersBoxName);
+    settingsBox = await _openBoxSafelyDynamic(settingsBoxName);
 
     // 初回起動時: 各所ごとのデフォルト是正指示事項候補を投入する。
     // アプリ標準の候補は「定型文」として最初から選べるようにしておく
@@ -78,6 +95,58 @@ class StorageService {
         DateTime.now().millisecondsSinceEpoch.toString(),
       );
       await projectsBox.put(project.id, project);
+    }
+  }
+
+  /// 型付きBoxを安全に開く。破損(HiveError)していた場合は壊れたファイルを
+  /// 隔離(リネーム)した上で、同名の空のBoxを作り直してアプリを起動
+  /// できるようにする(詳細はクラスコメント参照)。
+  static Future<Box<T>> _openBoxSafely<T>(String name) async {
+    try {
+      return await Hive.openBox<T>(name);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('StorageService: Box "$name" の読み込みに失敗しました: $e');
+      }
+      await _quarantineCorruptedBox(name);
+      return await Hive.openBox<T>(name);
+    }
+  }
+
+  /// 型なし(動的)Boxを安全に開く版(settingsBox用)。
+  static Future<Box> _openBoxSafelyDynamic(String name) async {
+    try {
+      return await Hive.openBox(name);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('StorageService: Box "$name" の読み込みに失敗しました: $e');
+      }
+      await _quarantineCorruptedBox(name);
+      return await Hive.openBox(name);
+    }
+  }
+
+  /// 破損したBoxファイル(.hive/.hivec/.lock)を削除せず、
+  /// 「(name).corrupted-(timestamp)」というファイル名にリネームして隔離する。
+  /// Web版はブラウザのIndexedDBを使うためファイル操作が存在せず、この処理は
+  /// 対象外(Web版ではそもそもこの安全化処理自体がほぼ発生しない想定)。
+  static Future<void> _quarantineCorruptedBox(String name) async {
+    if (kIsWeb) return;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      for (final ext in ['.hive', '.hivec', '.lock']) {
+        final file = File('${dir.path}/$name$ext');
+        if (await file.exists()) {
+          await file.rename('${dir.path}/$name$ext.corrupted-$timestamp');
+        }
+      }
+    } catch (e) {
+      // 隔離処理自体が失敗しても、呼び出し元で新規Boxの作成を試みるため、
+      // ここで例外を投げずにログだけ残す。
+      if (kDebugMode) {
+        debugPrint('StorageService: 破損Boxの隔離に失敗しました($name): $e');
+      }
     }
   }
 
