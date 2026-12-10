@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'services/storage_service.dart';
@@ -22,6 +23,13 @@ class SiteInspectorApp extends StatelessWidget {
       child: MaterialApp(
         title: '現場点検リスト',
         debugShowCheckedModeBanner: false,
+        locale: const Locale('ja', 'JP'),
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('ja', 'JP')],
         theme: ThemeData(
           useMaterial3: true,
           colorScheme: ColorScheme.fromSeed(

@@ -94,6 +94,10 @@ class CoverScreen extends StatelessWidget {
                       initialDate: DateTime.now(),
                       firstDate: DateTime(2000),
                       lastDate: DateTime(2100),
+                      locale: const Locale('ja', 'JP'),
+                      helpText: '検査日を選択',
+                      cancelText: 'キャンセル',
+                      confirmText: 'OK',
                     );
                     if (picked != null) {
                       final text =

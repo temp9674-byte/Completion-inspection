@@ -16,10 +16,18 @@ class PdfMarker extends HiveObject {
   double size; // マーカーの直径・長さ(px)
 
   // ---- マーカー種別・形状 ----
-  // markerType: 0=番号 1=線のみ 2=レ点チェック 3=○チェック(中が透明)
+  // markerType: 0=番号 1=線のみ 2=レ点チェック 3=○チェック(中が透明) 4=フリーハンド(自由描画)
   int markerType;
   // shape: 0=円形 1=四角形 (番号タイプの地の形に使用)
   int shape;
+
+  // ---- フリーハンド(自由描画)の軌跡 ----
+  // markerType == typeFreehand の場合のみ使用。指でなぞった軌跡を、
+  // ページ幅・高さに対する相対座標(0.0〜1.0)のdx,dyを交互に並べた
+  // 配列として保持する([dx0, dy0, dx1, dy1, ...])。
+  // 旧データ(このフィールドが存在しない)はnullのままとし、
+  // 描画時は「点がない」として扱う(後方互換)。
+  List<double>? freehandPoints;
 
   // ---- ラベル位置(アンカーからの相対オフセット) ----
   // アンカー(dx, dy)を基準に、ページ幅/高さに対する相対オフセット値で
@@ -37,6 +45,7 @@ class PdfMarker extends HiveObject {
   static const int typeLine = 1; // 線のみ(数字を出さない)
   static const int typeCheckV = 2; // レ点チェック
   static const int typeHollowCircle = 3; // ○チェック(中が透明)
+  static const int typeFreehand = 4; // フリーハンド(自由描画の軌跡)
 
   // 形状の定数
   static const int shapeCircle = 0;
@@ -57,6 +66,7 @@ class PdfMarker extends HiveObject {
     this.shape = shapeCircle,
     this.labelDx = 0.0,
     this.labelDy = 0.0,
+    this.freehandPoints,
   });
 }
 
@@ -87,13 +97,15 @@ class PdfMarkerAdapter extends TypeAdapter<PdfMarker> {
       labelDy: fields[11] as double? ?? 0.0,
       markerType: fields[12] as int? ?? PdfMarker.typeNumber,
       shape: fields[13] as int? ?? PdfMarker.shapeCircle,
+      // 旧データ(フィールドが存在しない)はnull(フリーハンド軌跡なし)
+      freehandPoints: (fields[14] as List?)?.cast<double>(),
     );
   }
 
   @override
   void write(BinaryWriter writer, PdfMarker obj) {
     writer
-      ..writeByte(14)
+      ..writeByte(15)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -121,6 +133,8 @@ class PdfMarkerAdapter extends TypeAdapter<PdfMarker> {
       ..writeByte(12)
       ..write(obj.markerType)
       ..writeByte(13)
-      ..write(obj.shape);
+      ..write(obj.shape)
+      ..writeByte(14)
+      ..write(obj.freehandPoints);
   }
 }
