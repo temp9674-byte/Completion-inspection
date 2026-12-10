@@ -38,10 +38,10 @@ void main() {
     expect(provider.autoRoleForNextDrawing(), DrawingRole.floor1);
   });
 
-  test('取り込み済みの枚数に応じて平面図2階→3階→配置図→立面図→その他の順に提案される', () async {
+  test('取り込み済みの枚数に応じて平面図2階→3階→配置図→立面図→基礎伏図→その他の順に提案される', () async {
     final provider = ProjectProvider();
     final roles = <String>[];
-    for (var i = 0; i < 7; i++) {
+    for (var i = 0; i < 8; i++) {
       final role = provider.autoRoleForNextDrawing();
       roles.add(role);
       final drawing = DrawingPdf(
@@ -63,7 +63,8 @@ void main() {
       DrawingRole.floor3,
       DrawingRole.sitePlan,
       DrawingRole.elevation,
-      DrawingRole.other, // 6枚目以降は「その他」に収束する
+      DrawingRole.foundation,
+      DrawingRole.other, // 7枚目以降は「その他」に収束する
       DrawingRole.other,
     ]);
   });
