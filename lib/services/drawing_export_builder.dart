@@ -106,4 +106,73 @@ class DrawingExportBuilder {
     }
     return result;
   }
+
+  /// Excel出力(ExcelTemplateService.buildXlsx の drawingImagesByRole)に渡すための
+  /// 「役割タグ → 代表1枚の画像バイト列(PNG)」マップを作る。
+  ///
+  /// - 写真(isImage)の場合: マーカー等を焼き込んだ画像そのものを使う。
+  /// - PDFの場合: マーカー等を焼き込んだ後、1ページ目をPNGとして使う
+  ///   (Excelの画像枠には1枚しか配置できないため)。
+  /// - 同じ役割タグの図面が複数ある場合は、[original.id]の取り込み順の先勝ちとし、
+  ///   以降の重複は無視する(書き出し画面での手動割り当てで一意性を担保する想定)。
+  /// - role が未設定(null)の図面は対象外(Excel差し込みには使われない)。
+  static Future<Map<String, Uint8List>> buildRoleImageMap(
+    List<DrawingPdf> originals,
+    List<PdfMarker> Function(String pdfId) markersForPdf, {
+    CoverInfo? cover,
+  }) async {
+    final result = <String, Uint8List>{};
+    for (final original in originals) {
+      final role = original.role;
+      if (role == null || result.containsKey(role)) continue;
+      if (original.bytes.isEmpty) continue;
+
+      final markers = markersForPdf(original.id);
+      final needsMeterInfo = cover != null && original.hasMeterInfoPosition;
+
+      if (original.isImage) {
+        final meterSpec = needsMeterInfo && original.meterInfoPage == 1
+            ? MeterInfoBurnSpec(
+                dx: original.meterInfoDx!,
+                dy: original.meterInfoDy!,
+                waterMeterNo: cover.waterMeterNo,
+                electricMeterNo: cover.electricMeterNo,
+              )
+            : null;
+        final burned = await MarkerBurnService.burnMarkersOnImage(
+          imageBytes: original.bytes,
+          markers: markers,
+          meterInfo: meterSpec,
+        );
+        result[role] = burned;
+      } else {
+        // PDFの場合は1ページ目だけをレンダリングして使う(Excel側は1枠1画像のため)。
+        final pages = await PdfRenderService.renderAllPages(original.bytes);
+        if (pages.isEmpty) continue;
+        final firstPage = pages.first;
+        final pageMarkers =
+            markers.where((m) => m.pageNumber == firstPage.pageNumber).toList();
+        final meterSpec =
+            needsMeterInfo && original.meterInfoPage == firstPage.pageNumber
+                ? MeterInfoBurnSpec(
+                    dx: original.meterInfoDx!,
+                    dy: original.meterInfoDy!,
+                    waterMeterNo: cover.waterMeterNo,
+                    electricMeterNo: cover.electricMeterNo,
+                  )
+                : null;
+        if (pageMarkers.isEmpty && meterSpec == null) {
+          result[role] = firstPage.bytes;
+        } else {
+          final burned = await MarkerBurnService.burnMarkersOnImage(
+            imageBytes: firstPage.bytes,
+            markers: pageMarkers,
+            meterInfo: meterSpec,
+          );
+          result[role] = burned;
+        }
+      }
+    }
+    return result;
+  }
 }

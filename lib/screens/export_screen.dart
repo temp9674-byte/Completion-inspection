@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/drawing_pdf.dart';
 import '../providers/project_provider.dart';
 import '../services/drawing_export_builder.dart';
 import '../services/export_service.dart';
@@ -97,7 +98,11 @@ class _ExportScreenState extends State<ExportScreen> {
             onPressed: _busy
                 ? null
                 : () => _run(() async {
-                    await ExportService.shareXlsx(project);
+                    await ExportService.shareXlsx(
+                      project,
+                      drawings: pdfs,
+                      markersForPdf: provider.markersForPdf,
+                    );
                   }),
             icon: const Icon(Icons.table_chart),
             label: const Text('Excel(.xlsx)として書き出す・共有'),
@@ -112,7 +117,11 @@ class _ExportScreenState extends State<ExportScreen> {
                       provider.markersForPdf,
                       cover: project.cover,
                     );
-                    await ExportService.shareXlsxWithPdfs(project, exportable);
+                    await ExportService.shareXlsxWithPdfs(
+                      project,
+                      exportable,
+                      markersForPdf: provider.markersForPdf,
+                    );
                   }),
             icon: const Icon(Icons.folder_zip_outlined),
             label: const Text('Excel + 図面・写真をまとめて共有(ZIP)'),
@@ -140,6 +149,68 @@ class _ExportScreenState extends State<ExportScreen> {
               child: Text(
                 '書き出し処理中です(マーカーを図面に焼き込んでいます)…',
                 style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+              ),
+            ),
+          ],
+          if (pdfs.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            const Divider(),
+            const SizedBox(height: 8),
+            Row(
+              children: const [
+                Icon(Icons.map_outlined, color: Color(0xFF1565C0)),
+                SizedBox(width: 8),
+                Text(
+                  '図面の役割(Excel差し替え先)',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Excel書き出し時に、各図面がテンプレートのどの枠に差し込まれるかを設定できます。',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  for (final pdf in pdfs)
+                    ListTile(
+                      dense: true,
+                      leading: Icon(
+                        pdf.isImage
+                            ? Icons.image_outlined
+                            : Icons.picture_as_pdf_outlined,
+                      ),
+                      title: Text(
+                        pdf.fileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: DropdownButton<String?>(
+                        value: pdf.role,
+                        hint: const Text('未割り当て'),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('未割り当て'),
+                          ),
+                          ...DrawingRole.autoAssignOrder.map(
+                            (r) => DropdownMenuItem<String?>(
+                              value: r,
+                              child: Text(DrawingRole.labelOf(r)),
+                            ),
+                          ),
+                        ],
+                        onChanged: _busy
+                            ? null
+                            : (newRole) {
+                                provider.setDrawingRole(pdf.id, newRole);
+                              },
+                      ),
+                    ),
+                ],
               ),
             ),
           ],

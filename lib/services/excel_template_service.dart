@@ -1,11 +1,23 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:xml/xml.dart';
 
 import '../models/cover_info.dart';
+import '../models/drawing_pdf.dart';
 import '../models/inspection_item.dart';
+
+/// Excel出力(ExcelTemplateService.buildXlsx)に渡す「役割タグ付きの代表画像」。
+/// [role] は [DrawingRole] の定数。[bytes] はPNG/JPEG等の画像バイト列
+/// (PDFの場合は代表ページ、写真の場合はその画像そのもの。いずれもマーカー等を
+/// 焼き込んだ「書き出し用」バイト列を渡すことを想定している)。
+class DrawingRoleImage {
+  final String role;
+  final Uint8List bytes;
+  const DrawingRoleImage({required this.role, required this.bytes});
+}
 
 /// テンプレートExcel(ドロップダウン・セル結合済み)を読み込み、
 /// アプリ内の入力データでセルの値だけを差し替えて新しいxlsxバイト列を生成するサービス。
@@ -39,6 +51,28 @@ class ExcelTemplateService {
   static const String _ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   static const String _rNs =
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  // drawing1.xml(図面配置情報)用の名前空間
+  static const String _xdrNs =
+      'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
+  static const String _aNs = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+
+  /// テンプレートの画像枠(drawing1.xml内に8個ある<twoCellAnchor>)のうち、
+  /// 先頭6個(rId1〜rId6)に [DrawingRole] の6種類の役割タグを順番に割り当てる。
+  ///
+  /// 【設計上の制約】テンプレートには画像枠が8個あるが、アプリ側の役割タグは
+  /// 6種類(平面図1階/2階/3階・配置図・立面図・その他)しか無いため、
+  /// 7・8番目の枠(rId7, rId8)は常に空欄(枠ごと削除)として扱う。
+  /// 同じ役割タグが複数の図面に付いている場合も、Excelに差し込めるのは
+  /// 役割ごとに1枚のみ(呼び出し側が渡した [Map] の値)。差し込まれなかった
+  /// 図面は従来通りZIP書き出し等では引き続き全件を参照できる。
+  static const Map<String, String> _rIdToRole = {
+    'rId1': DrawingRole.floor1,
+    'rId2': DrawingRole.floor2,
+    'rId3': DrawingRole.floor3,
+    'rId4': DrawingRole.sitePlan,
+    'rId5': DrawingRole.elevation,
+    'rId6': DrawingRole.other,
+  };
 
   /// テンプレート側で用意している点検項目行の最大数(2〜501行目 = No.1〜500)。
   static const int maxItemCount = 500;
@@ -55,10 +89,17 @@ class ExcelTemplateService {
   /// 1枚目シートの点検項目データ行の最終行番号(ヘッダー行1 + 項目50件 = 51行目まで)
   static const int _lastItemRow = itemsPerSheet + 1;
 
-  /// テンプレートを読み込み、cover / items の内容を反映した xlsx バイト列を返す
+  /// テンプレートを読み込み、cover / items の内容を反映した xlsx バイト列を返す。
+  ///
+  /// [drawingImagesByRole] を渡すと、テンプレートの固定サンプル画像(平面図・
+  /// 配置図・立面図の6枠)を該当する役割タグの画像に差し替える。
+  /// キーは [DrawingRole] の定数、値は焼き込み済みのPNG/JPEG画像バイト列。
+  /// 指定しない(null/空)場合やマップに該当する役割が無い枠は、サンプル画像を
+  /// 削除して空欄にする(枠ごと取り除く)。
   static Future<Uint8List> buildXlsx({
     required CoverInfo cover,
     required List<InspectionItem> items,
+    Map<String, Uint8List>? drawingImagesByRole,
   }) async {
     final byteData = await rootBundle.load(_templateAssetPath);
     final bytes = byteData.buffer.asUint8List(
@@ -103,6 +144,22 @@ class ExcelTemplateService {
             orElse: () => throw Exception('テンプレート内に $_stylesPath が見つかりません'),
           )
           .content as List<int>,
+    );
+
+    // テンプレート内の元の図面サンプル画像(xl/media/imageN.png)をrIdごとに
+    // 引いておく(差し替え判定・クロップ計算に元画像の枠アスペクト比が必要)。
+    final mediaByFileName = <String, List<int>>{
+      for (final f in archive.files)
+        if (f.name.startsWith('xl/media/')) f.name: f.content as List<int>,
+    };
+
+    // drawing1.xml / drawing1.xml.rels を解析し、画像差し替え・空欄化を反映した
+    // 新しい drawing XMLバイト列・差し替え後の画像ファイル群を生成する。
+    final patched = await _buildPatchedDrawing(
+      drawingXmlBytes: Uint8List.fromList(originalDrawingBytes),
+      drawingRelsXmlBytes: Uint8List.fromList(originalDrawingRelsBytes),
+      mediaByFileName: mediaByFileName,
+      drawingImagesByRole: drawingImagesByRole,
     );
 
     // 「各所」「是正指示事項」「電気/水道メーター№」の文字サイズを指定値に
@@ -190,11 +247,13 @@ class ExcelTemplateService {
       )));
 
       // 図面画像の配置(位置・サイズ)はテンプレートと全く同じでよいため、
-      // drawing1.xml・そのrelsをバイト列のまま複製する
+      // 差し替え済み(または空欄化済み)のdrawing1.xml・そのrelsを複製する。
+      // これにより51件超過時の追加シートにも、1枚目と同じ差し替え後の
+      // 図面画像が反映される。
       extraDrawingFileNames.add(drawingFileName);
-      extraDrawingBytesList.add(Uint8List.fromList(originalDrawingBytes));
+      extraDrawingBytesList.add(Uint8List.fromList(patched.drawingXmlBytes));
       extraDrawingRelsFileNames.add(drawingRelsFileName);
-      extraDrawingRelsBytesList.add(Uint8List.fromList(originalDrawingRelsBytes));
+      extraDrawingRelsBytesList.add(Uint8List.fromList(patched.drawingRelsXmlBytes));
     }
 
     // rId・sheetId の採番は workbook.xml.rels 側(styles/theme等も含めた
@@ -256,6 +315,18 @@ class ExcelTemplateService {
         // フォント・スタイル定義を反映したstyles.xmlに差し替える。
         final b = Uint8List.fromList(utf8.encode(styleSizer.buildModifiedStylesXml()));
         newArchive.addFile(ArchiveFile(file.name, b.length, b));
+      } else if (file.name == _drawingPath) {
+        // 役割タグに応じて画像を差し替え・空欄化した1枚目シート用drawing1.xml
+        final b = patched.drawingXmlBytes;
+        newArchive.addFile(ArchiveFile(file.name, b.length, b));
+      } else if (file.name == _drawingRelsPath) {
+        final b = patched.drawingRelsXmlBytes;
+        newArchive.addFile(ArchiveFile(file.name, b.length, b));
+      } else if (patched.mediaReplacements.containsKey(file.name)) {
+        // xl/media/imageN.png を実際の図面画像(またはサイズ0=削除済み枠の
+        // ダミー)に差し替える。
+        final b = patched.mediaReplacements[file.name]!;
+        newArchive.addFile(ArchiveFile(file.name, b.length, b));
       } else {
         final content = file.content as List<int>;
         newArchive.addFile(ArchiveFile(file.name, content.length, content));
@@ -291,6 +362,189 @@ class ExcelTemplateService {
       throw Exception('xlsxファイルの生成に失敗しました');
     }
     return Uint8List.fromList(encoded);
+  }
+
+  /// drawing1.xml / drawing1.xml.rels を解析し、[drawingImagesByRole] に
+  /// 従って画像を差し替える(枠の位置・サイズ(xfrm)はテンプレートのまま、
+  /// blipの参照先画像バイト列と、アスペクト比差分を吸収するsrcRect(クロップ)
+  /// だけを変更する)。該当する役割タグの画像が渡されなかった枠は、
+  /// <twoCellAnchor>要素ごと削除して空欄にする。
+  ///
+  /// 戻り値には、差し替え後のdrawing1.xml/.relsバイト列に加えて、
+  /// 「xl/media/imageN.png」→「差し替え後の画像バイト列」のマップも含める
+  /// (アーカイブ構築時にこのマップのキーに一致するファイルのみ中身を差し替える)。
+  static Future<_PatchedDrawing> _buildPatchedDrawing({
+    required Uint8List drawingXmlBytes,
+    required Uint8List drawingRelsXmlBytes,
+    required Map<String, List<int>> mediaByFileName,
+    Map<String, Uint8List>? drawingImagesByRole,
+  }) async {
+    final roleImages = drawingImagesByRole ?? const {};
+
+    final drawingDoc = XmlDocument.parse(utf8.decode(drawingXmlBytes));
+    final relsDoc = XmlDocument.parse(utf8.decode(drawingRelsXmlBytes));
+
+    // rId -> 画像ファイル名("xl/media/imageN.png") のマップをrelsから作る
+    final rIdToFileName = <String, String>{};
+    for (final rel in relsDoc.rootElement.findElements('Relationship')) {
+      final id = rel.getAttribute('Id');
+      final target = rel.getAttribute('Target');
+      if (id == null || target == null) continue;
+      // Target は "/xl/media/image1.png" のような絶対パス表記
+      final normalized = target.startsWith('/') ? target.substring(1) : target;
+      rIdToFileName[id] = normalized;
+    }
+
+    final mediaReplacements = <String, List<int>>{};
+    final anchors = drawingDoc.rootElement
+        .findElements('twoCellAnchor', namespace: _xdrNs)
+        .toList();
+    final anchorsToRemove = <XmlElement>[];
+
+    for (final anchor in anchors) {
+      final pic = anchor.findElements('pic', namespace: _xdrNs).firstOrNull;
+      if (pic == null) continue;
+      final cNvPr = pic
+          .findElements('nvPicPr', namespace: _xdrNs)
+          .firstOrNull
+          ?.findElements('cNvPr', namespace: _xdrNs)
+          .firstOrNull;
+      final blipFill = pic.findElements('blipFill', namespace: _xdrNs).firstOrNull;
+      final blip = blipFill?.findElements('blip', namespace: _aNs).firstOrNull;
+      final rId = blip?.getAttribute('embed', namespace: _rNs);
+      if (rId == null) continue;
+
+      final role = _rIdToRole[rId];
+      final replacementBytes = role == null ? null : roleImages[role];
+      final fileName = rIdToFileName[rId];
+
+      if (replacementBytes == null || fileName == null) {
+        // この枠に割り当てる図面が無い(役割タグ未対応の枠7・8も含む)ので
+        // サンプル画像ごと枠を削除して空欄にする。
+        anchorsToRemove.add(anchor);
+        continue;
+      }
+
+      // 枠の表示サイズ(xfrmのext: cx/cy、EMU単位)に対して、実際の画像の
+      // アスペクト比が異なる場合はsrcRect(パーセンテージ指定のクロップ)で
+      // 中央部分を切り出す(引き伸ばしによる歪みを避けるため)。
+      final spPr = pic.findElements('spPr', namespace: _xdrNs).firstOrNull;
+      final xfrm = spPr?.findElements('xfrm', namespace: _aNs).firstOrNull;
+      final ext = xfrm?.findElements('ext', namespace: _aNs).firstOrNull;
+      final frameCx = double.tryParse(ext?.getAttribute('cx') ?? '');
+      final frameCy = double.tryParse(ext?.getAttribute('cy') ?? '');
+
+      final imageSize = await _decodeImageSize(replacementBytes);
+
+      if (blipFill != null && imageSize != null && frameCx != null && frameCy != null) {
+        final crop = _computeCenterCropPercent(
+          frameWidth: frameCx,
+          frameHeight: frameCy,
+          imageWidth: imageSize.width,
+          imageHeight: imageSize.height,
+        );
+        _applySrcRect(blipFill, crop);
+      }
+
+      // 画像本体(xl/media/imageN.png)を実際の図面画像バイト列に差し替える。
+      // rIdやファイル名・拡張子はテンプレートのまま変更しない
+      // (内容(PNG/JPEG問わずバイト列)だけをすり替える)。
+      mediaReplacements[fileName] = replacementBytes;
+
+      // デバッグ・保守用に枠の名前をわかりやすくしておく(任意)
+      if (cNvPr != null) {
+        cNvPr.setAttribute('descr', DrawingRole.labelOf(role));
+      }
+    }
+
+    for (final anchor in anchorsToRemove) {
+      anchor.parent?.children.remove(anchor);
+    }
+
+    return _PatchedDrawing(
+      drawingXmlBytes: Uint8List.fromList(utf8.encode(drawingDoc.toXmlString())),
+      drawingRelsXmlBytes: drawingRelsXmlBytes,
+      mediaReplacements: mediaReplacements,
+    );
+  }
+
+  /// PNG/JPEG等の画像バイト列から幅・高さ(px)を取得する。
+  static Future<ui.Size?> _decodeImageSize(Uint8List bytes) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final size = ui.Size(
+        frame.image.width.toDouble(),
+        frame.image.height.toDouble(),
+      );
+      frame.image.dispose();
+      return size;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 枠(frameWidth x frameHeight, 任意単位)に対して画像(imageWidth x
+  /// imageHeight, px)を「引き伸ばさず中央をクロップして埋める」場合に必要な
+  /// srcRect(l/t/r/b, 単位: 1000分の1パーセント= 1/1000%)を計算する。
+  /// アスペクト比が同じ(ほぼ一致)の場合は全辺0(クロップ無し)を返す。
+  static _CropPercent _computeCenterCropPercent({
+    required double frameWidth,
+    required double frameHeight,
+    required double imageWidth,
+    required double imageHeight,
+  }) {
+    if (frameWidth <= 0 || frameHeight <= 0 || imageWidth <= 0 || imageHeight <= 0) {
+      return const _CropPercent(l: 0, t: 0, r: 0, b: 0);
+    }
+    final frameAspect = frameWidth / frameHeight;
+    final imageAspect = imageWidth / imageHeight;
+
+    // 許容誤差(0.5%)以内ならクロップ不要とみなす
+    if ((frameAspect - imageAspect).abs() < 0.005) {
+      return const _CropPercent(l: 0, t: 0, r: 0, b: 0);
+    }
+
+    if (imageAspect > frameAspect) {
+      // 画像の方が横長 → 左右をクロップ
+      final visibleWidthRatio = frameAspect / imageAspect;
+      final cropRatio = (1.0 - visibleWidthRatio) / 2.0;
+      final cropThousandthsPercent = (cropRatio * 100000).round().clamp(0, 50000);
+      return _CropPercent(l: cropThousandthsPercent, t: 0, r: cropThousandthsPercent, b: 0);
+    } else {
+      // 画像の方が縦長 → 上下をクロップ
+      final visibleHeightRatio = imageAspect / frameAspect;
+      final cropRatio = (1.0 - visibleHeightRatio) / 2.0;
+      final cropThousandthsPercent = (cropRatio * 100000).round().clamp(0, 50000);
+      return _CropPercent(l: 0, t: cropThousandthsPercent, r: 0, b: cropThousandthsPercent);
+    }
+  }
+
+  /// <a:blipFill>内の<a:srcRect>要素を[crop]の値で作成・更新する。
+  /// 既存のsrcRect要素があれば属性だけ更新し、無ければ<a:blip>の直後
+  /// (<a:stretch>の前)に新規作成する。
+  static void _applySrcRect(XmlElement blipFill, _CropPercent crop) {
+    final existing = blipFill.findElements('srcRect', namespace: _aNs).firstOrNull;
+    if (existing != null) {
+      existing.setAttribute('l', '${crop.l}');
+      existing.setAttribute('t', '${crop.t}');
+      existing.setAttribute('r', '${crop.r}');
+      existing.setAttribute('b', '${crop.b}');
+      return;
+    }
+    final blip = blipFill.findElements('blip', namespace: _aNs).firstOrNull;
+    final newSrcRect = XmlElement(XmlName('srcRect', 'a'));
+    newSrcRect.setAttribute('xmlns:a', _aNs);
+    newSrcRect.setAttribute('l', '${crop.l}');
+    newSrcRect.setAttribute('t', '${crop.t}');
+    newSrcRect.setAttribute('r', '${crop.r}');
+    newSrcRect.setAttribute('b', '${crop.b}');
+    if (blip != null) {
+      final idx = blipFill.children.indexOf(blip);
+      blipFill.children.insert(idx + 1, newSrcRect);
+    } else {
+      blipFill.children.add(newSrcRect);
+    }
   }
 
   /// 表紙情報(工事名・検査日・メーター№等)を指定ドキュメントに書き込む。
@@ -562,6 +816,31 @@ class ExcelTemplateService {
 
 extension _FirstOrNullExt<T> on Iterable<T> {
   T? get firstOrNull => isEmpty ? null : first;
+}
+
+/// [ExcelTemplateService._buildPatchedDrawing] の戻り値。
+/// 差し替え・空欄化を反映した drawing1.xml / .rels のバイト列と、
+/// 差し替え対象となった画像ファイル(xl/media/imageN.png)のマップを持つ。
+class _PatchedDrawing {
+  final Uint8List drawingXmlBytes;
+  final Uint8List drawingRelsXmlBytes;
+  final Map<String, List<int>> mediaReplacements;
+
+  const _PatchedDrawing({
+    required this.drawingXmlBytes,
+    required this.drawingRelsXmlBytes,
+    required this.mediaReplacements,
+  });
+}
+
+/// OOXMLの<a:srcRect>で使われる「1/1000パーセント」単位のクロップ量
+/// (l=左, t=上, r=右, b=下。すべて0の場合はクロップ無し=全体表示)。
+class _CropPercent {
+  final int l;
+  final int t;
+  final int r;
+  final int b;
+  const _CropPercent({required this.l, required this.t, required this.r, required this.b});
 }
 
 /// 指定セルのフォントサイズだけを変更するためのヘルパー。

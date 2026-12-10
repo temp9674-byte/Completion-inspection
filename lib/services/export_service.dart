@@ -5,6 +5,8 @@ import 'package:share_plus/share_plus.dart';
 
 import '../models/inspection_project.dart';
 import '../models/drawing_pdf.dart';
+import '../models/pdf_marker.dart';
+import 'drawing_export_builder.dart';
 import 'excel_template_service.dart';
 import 'web_download.dart';
 
@@ -24,11 +26,28 @@ class ExportService {
   static const String _xlsxMimeType =
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-  /// プロジェクトの内容をExcel(xlsx)のバイト列に変換する
-  static Future<Uint8List> exportToXlsxBytes(InspectionProject project) {
+  /// プロジェクトの内容をExcel(xlsx)のバイト列に変換する。
+  /// [drawings] と [markersForPdf] を渡すと、各図面の役割タグ(DrawingPdf.role)
+  /// に応じてテンプレートのサンプル図面画像を実際の図面に差し替える
+  /// (マーカー・メーター情報も焼き込んだ状態で差し込まれる)。
+  /// 省略した場合は従来通りテンプレートのサンプル画像の枠を空欄にする。
+  static Future<Uint8List> exportToXlsxBytes(
+    InspectionProject project, {
+    List<DrawingPdf>? drawings,
+    List<PdfMarker> Function(String pdfId)? markersForPdf,
+  }) async {
+    Map<String, Uint8List>? drawingImagesByRole;
+    if (drawings != null && drawings.isNotEmpty && markersForPdf != null) {
+      drawingImagesByRole = await DrawingExportBuilder.buildRoleImageMap(
+        drawings,
+        markersForPdf,
+        cover: project.cover,
+      );
+    }
     return ExcelTemplateService.buildXlsx(
       cover: project.cover,
       items: project.items,
+      drawingImagesByRole: drawingImagesByRole,
     );
   }
 
@@ -43,8 +62,17 @@ class ExportService {
 
   /// Excelファイルを書き出す。
   /// Webではブラウザのダウンロードとして保存し、Android等ではOSの共有シートを開く。
-  static Future<void> shareXlsx(InspectionProject project) async {
-    final bytes = await exportToXlsxBytes(project);
+  /// [drawings]/[markersForPdf] を渡すと図面の自動差し替えが行われる(exportToXlsxBytes参照)。
+  static Future<void> shareXlsx(
+    InspectionProject project, {
+    List<DrawingPdf>? drawings,
+    List<PdfMarker> Function(String pdfId)? markersForPdf,
+  }) async {
+    final bytes = await exportToXlsxBytes(
+      project,
+      drawings: drawings,
+      markersForPdf: markersForPdf,
+    );
     final fileName = _xlsxFileName(project);
 
     if (kIsWeb) {
@@ -75,9 +103,14 @@ class ExportService {
   /// まとめて単一のダウンロードとして書き出す。
   static Future<void> shareXlsxWithPdfs(
     InspectionProject project,
-    List<DrawingPdf> pdfs,
-  ) async {
-    final bytes = await exportToXlsxBytes(project);
+    List<DrawingPdf> pdfs, {
+    List<PdfMarker> Function(String pdfId)? markersForPdf,
+  }) async {
+    final bytes = await exportToXlsxBytes(
+      project,
+      drawings: pdfs,
+      markersForPdf: markersForPdf,
+    );
     final xlsxName = _xlsxFileName(project);
 
     if (kIsWeb) {
