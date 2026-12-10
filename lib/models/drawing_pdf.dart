@@ -73,6 +73,7 @@ class DrawingRole {
   static const String floor3 = 'floor3'; // 平面図3階
   static const String sitePlan = 'site_plan'; // 配置図
   static const String elevation = 'elevation'; // 立面図
+  static const String foundation = 'foundation'; // 基礎伏図
   static const String other = 'other'; // その他
 
   /// 取り込み順の自動割り当てで使う順序(1枚目→2枚目…の順にこの配列を適用)
@@ -82,6 +83,7 @@ class DrawingRole {
     floor3,
     sitePlan,
     elevation,
+    foundation,
     other,
   ];
 
@@ -91,6 +93,7 @@ class DrawingRole {
     floor3: '平面図3階',
     sitePlan: '配置図',
     elevation: '立面図',
+    foundation: '基礎伏図',
     other: 'その他',
   };
 

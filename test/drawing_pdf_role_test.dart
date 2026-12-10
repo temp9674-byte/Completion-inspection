@@ -79,13 +79,14 @@ void main() {
     await reopened.deleteFromDisk();
   });
 
-  test('autoAssignOrderは平面図1階→2階→3階→配置図→立面図→その他の順', () {
+  test('autoAssignOrderは平面図1階→2階→3階→配置図→立面図→基礎伏図→その他の順', () {
     expect(DrawingRole.autoAssignOrder, [
       DrawingRole.floor1,
       DrawingRole.floor2,
       DrawingRole.floor3,
       DrawingRole.sitePlan,
       DrawingRole.elevation,
+      DrawingRole.foundation,
       DrawingRole.other,
     ]);
   });

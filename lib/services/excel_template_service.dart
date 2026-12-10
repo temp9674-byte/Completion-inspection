@@ -57,11 +57,11 @@ class ExcelTemplateService {
   static const String _aNs = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 
   /// テンプレートの画像枠(drawing1.xml内に8個ある<twoCellAnchor>)のうち、
-  /// 先頭6個(rId1〜rId6)に [DrawingRole] の6種類の役割タグを順番に割り当てる。
+  /// 先頭7個(rId1〜rId7)に [DrawingRole] の7種類の役割タグを順番に割り当てる。
   ///
   /// 【設計上の制約】テンプレートには画像枠が8個あるが、アプリ側の役割タグは
-  /// 6種類(平面図1階/2階/3階・配置図・立面図・その他)しか無いため、
-  /// 7・8番目の枠(rId7, rId8)は常に空欄(枠ごと削除)として扱う。
+  /// 7種類(平面図1階/2階/3階・配置図・立面図・基礎伏図・その他)しか無いため、
+  /// 8番目の枠(rId8)は常に空欄(枠ごと削除)として扱う。
   /// 同じ役割タグが複数の図面に付いている場合も、Excelに差し込めるのは
   /// 役割ごとに1枚のみ(呼び出し側が渡した [Map] の値)。差し込まれなかった
   /// 図面は従来通りZIP書き出し等では引き続き全件を参照できる。
@@ -72,6 +72,7 @@ class ExcelTemplateService {
     'rId4': DrawingRole.sitePlan,
     'rId5': DrawingRole.elevation,
     'rId6': DrawingRole.other,
+    'rId7': DrawingRole.foundation,
   };
 
   /// テンプレート側で用意している点検項目行の最大数(2〜501行目 = No.1〜500)。
