@@ -92,11 +92,50 @@ class MarkerBurnService {
       case PdfMarker.typeHollowCircle:
         _drawHollowCircle(canvas, anchor, markerSize, color);
         break;
+      case PdfMarker.typeFreehand:
+        _drawFreehand(canvas, m, size, markerSize, color);
+        break;
       case PdfMarker.typeNumber:
       default:
         _drawNumber(canvas, anchor, label, markerSize, color, m);
         break;
     }
+  }
+
+  /// フリーハンド(自由描画)の軌跡を焼き込む。[m.freehandPoints] は
+  /// ページ幅・高さに対する相対座標(0.0〜1.0)の dx, dy を交互に並べた配列。
+  /// 点が2点未満(軌跡として不十分)の場合は何も描画しない。
+  /// [markerSize] は画面表示px基準の marker.size を実画像の解像度に
+  /// 合わせてスケーリング済みの値(画面表示(_FreehandPainter)と線の太さの
+  /// 見た目の比率を揃えるため)。
+  static void _drawFreehand(
+    ui.Canvas canvas,
+    PdfMarker m,
+    Size size,
+    double markerSize,
+    Color color,
+  ) {
+    final points = m.freehandPoints;
+    if (points == null || points.length < 4) return;
+
+    final path = ui.Path();
+    for (var i = 0; i + 1 < points.length; i += 2) {
+      final p = Offset(points[i] * size.width, points[i + 1] * size.height);
+      if (i == 0) {
+        path.moveTo(p.dx, p.dy);
+      } else {
+        path.lineTo(p.dx, p.dy);
+      }
+    }
+
+    final strokeWidth = math.max(2.0, markerSize * 0.22);
+    final paint = ui.Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..strokeCap = ui.StrokeCap.round
+      ..strokeJoin = ui.StrokeJoin.round
+      ..style = ui.PaintingStyle.stroke;
+    canvas.drawPath(path, paint);
   }
 
   static void _drawLine(ui.Canvas canvas, Offset anchor, Offset label, double size, Color color) {

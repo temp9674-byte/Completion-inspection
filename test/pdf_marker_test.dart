@@ -85,4 +85,67 @@ void main() {
 
     await reopened.deleteFromDisk();
   });
+
+  test('フリーハンドの軌跡(freehandPoints)を保存・復元できる', () async {
+    await Hive.initFlutter();
+    if (!Hive.isAdapterRegistered(5)) {
+      Hive.registerAdapter(PdfMarkerAdapter());
+    }
+    final box = await Hive.openBox<PdfMarker>('test_markers_freehand');
+
+    final points = [0.1, 0.1, 0.2, 0.3, 0.4, 0.5];
+    final marker = PdfMarker(
+      id: 'freehand-1',
+      pdfId: 'pdf-1',
+      pageNumber: 1,
+      dx: points[0],
+      dy: points[1],
+      number: 1,
+      createdAt: DateTime(2025, 6, 1),
+      markerType: PdfMarker.typeFreehand,
+      colorValue: 0xFFE53935,
+      size: 28.0,
+      freehandPoints: points,
+    );
+
+    await box.put(marker.id, marker);
+    await box.close();
+
+    final reopened = await Hive.openBox<PdfMarker>('test_markers_freehand');
+    final restored = reopened.get('freehand-1');
+
+    expect(restored, isNotNull);
+    expect(restored!.markerType, PdfMarker.typeFreehand);
+    expect(restored.freehandPoints, points);
+
+    await reopened.deleteFromDisk();
+  });
+
+  test('旧データ(freehandPointsフィールドが存在しない)はnullにフォールバックする', () async {
+    await Hive.initFlutter();
+    if (!Hive.isAdapterRegistered(5)) {
+      Hive.registerAdapter(PdfMarkerAdapter());
+    }
+    final box = await Hive.openBox<PdfMarker>('test_markers_freehand_legacy');
+
+    final legacyMarker = PdfMarker(
+      id: 'legacy-freehand-1',
+      pdfId: 'pdf-1',
+      pageNumber: 1,
+      dx: 0.3,
+      dy: 0.4,
+      number: 1,
+      createdAt: DateTime(2025, 1, 1),
+    );
+    await box.put(legacyMarker.id, legacyMarker);
+    await box.close();
+
+    final reopened = await Hive.openBox<PdfMarker>('test_markers_freehand_legacy');
+    final restored = reopened.get('legacy-freehand-1');
+
+    expect(restored, isNotNull);
+    expect(restored!.freehandPoints, isNull);
+
+    await reopened.deleteFromDisk();
+  });
 }

@@ -236,12 +236,14 @@ void showMarkerListSheet(BuildContext context, ProjectProvider provider, String 
                               return ListTile(
                                 leading: CircleAvatar(
                                   backgroundColor: Color(m.colorValue),
-                                  child: m.markerType == 0
+                                  child: m.markerType == PdfMarker.typeNumber
                                       ? Text(
                                           '${m.number}',
                                           style: const TextStyle(color: Colors.white, fontSize: 12),
                                         )
-                                      : const Icon(Icons.push_pin, color: Colors.white, size: 16),
+                                      : m.markerType == PdfMarker.typeFreehand
+                                          ? const Icon(Icons.edit, color: Colors.white, size: 16)
+                                          : const Icon(Icons.push_pin, color: Colors.white, size: 16),
                                 ),
                                 title: Text('${m.pageNumber}ページ目'),
                                 trailing: IconButton(
@@ -410,6 +412,7 @@ class _MarkerModeBarState extends State<MarkerModeBar> {
     (PdfMarker.typeLine, Icons.horizontal_rule, '線のみ'),
     (PdfMarker.typeCheckV, Icons.check, 'レ点'),
     (PdfMarker.typeHollowCircle, Icons.radio_button_unchecked, '○チェック'),
+    (PdfMarker.typeFreehand, Icons.edit, 'フリーハンド'),
   ];
 
   @override
@@ -557,7 +560,9 @@ class _MarkerModeBarState extends State<MarkerModeBar> {
             padding: const EdgeInsets.only(bottom: 6),
             child: Text(
               widget.markerMode
-                  ? '図面・写真をタップすると選択中のマーカーを配置します(ドラッグで移動できます)'
+                  ? (s.markerType == PdfMarker.typeFreehand
+                      ? '図面・写真を指でなぞると赤ペンのように自由に描けます(なぞった線をタップで編集・削除)'
+                      : '図面・写真をタップすると選択中のマーカーを配置します(ドラッグで移動できます)')
                   : 'タップアイコンで配置モードに戻ります(今はピンチで拡大縮小のみ)',
               style: const TextStyle(fontSize: 11, color: Color(0xFF1565C0)),
             ),
@@ -773,6 +778,17 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
     }
   }
 
+  Future<void> _onAddFreehandMarker(List<double> points) async {
+    final provider = context.read<ProjectProvider>();
+    await provider.addFreehandMarker(
+      pdfId: widget.pdf.id,
+      pageNumber: _pageIndex,
+      points: points,
+      colorValue: _draft.colorValue,
+      size: _draft.size,
+    );
+  }
+
   Future<void> _deleteThisDrawing(ProjectProvider provider) async {
     final ok = await showDeleteConfirmDialog(
       context,
@@ -903,6 +919,11 @@ class _PdfPreviewScreenState extends State<_PdfPreviewScreen> {
       onTapMarker: _onTapMarker,
       onUpdateAnchor: (m, dx, dy) => provider.updateMarkerAnchorPosition(m.id, dx, dy),
       onUpdateLabelOffset: (m, dx, dy) => provider.updateMarkerLabelOffset(m.id, dx, dy),
+      freehandMode: _draft.markerType == PdfMarker.typeFreehand,
+      freehandColorValue: _draft.colorValue,
+      freehandSize: _draft.size,
+      onAddFreehandMarker: _onAddFreehandMarker,
+      onUpdateFreehandPoints: (m, points) => provider.updateMarkerFreehandPoints(m.id, points),
       meterInfoPlacementMode: _meterPlacementMode,
       onSetMeterInfoPosition: _onSetMeterInfoPosition,
       meterInfoBuilder: showMeterInfoHere
@@ -1037,6 +1058,17 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
     }
   }
 
+  Future<void> _onAddFreehandMarker(List<double> points) async {
+    final provider = context.read<ProjectProvider>();
+    await provider.addFreehandMarker(
+      pdfId: widget.drawing.id,
+      pageNumber: 1,
+      points: points,
+      colorValue: _draft.colorValue,
+      size: _draft.size,
+    );
+  }
+
   Future<void> _deleteThisDrawing(ProjectProvider provider) async {
     final ok = await showDeleteConfirmDialog(
       context,
@@ -1122,6 +1154,12 @@ class _PhotoPreviewScreenState extends State<_PhotoPreviewScreen> {
                         provider.updateMarkerAnchorPosition(m.id, dx, dy),
                     onUpdateLabelOffset: (m, dx, dy) =>
                         provider.updateMarkerLabelOffset(m.id, dx, dy),
+                    freehandMode: _draft.markerType == PdfMarker.typeFreehand,
+                    freehandColorValue: _draft.colorValue,
+                    freehandSize: _draft.size,
+                    onAddFreehandMarker: _onAddFreehandMarker,
+                    onUpdateFreehandPoints: (m, points) =>
+                        provider.updateMarkerFreehandPoints(m.id, points),
                     meterInfoPlacementMode: _meterPlacementMode,
                     onSetMeterInfoPosition: _onSetMeterInfoPosition,
                     meterInfoBuilder: showMeterInfoHere

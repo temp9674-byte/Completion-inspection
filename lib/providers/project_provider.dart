@@ -419,6 +419,38 @@ class ProjectProvider extends ChangeNotifier {
     return marker;
   }
 
+  /// フリーハンド(自由描画)のマーカーを追加する。
+  /// [points] はページ幅・高さに対する相対座標(0.0〜1.0)の dx, dy を
+  /// 交互に並べた配列([dx0, dy0, dx1, dy1, ...])。少なくとも2点(4要素)
+  /// 必要で、満たさない場合は何も作成せず null を返す(タップのみ等の
+  /// 誤操作を無視するため)。
+  Future<PdfMarker?> addFreehandMarker({
+    required String pdfId,
+    required int pageNumber,
+    required List<double> points,
+    int? colorValue,
+    double? size,
+  }) async {
+    if (points.length < 4) return null;
+    final marker = PdfMarker(
+      id: _uuid.v4(),
+      pdfId: pdfId,
+      pageNumber: pageNumber,
+      dx: points[0],
+      dy: points[1],
+      number: nextMarkerNumber(pdfId),
+      createdAt: DateTime.now(),
+      markerType: PdfMarker.typeFreehand,
+      shape: PdfMarker.shapeCircle,
+      colorValue: colorValue ?? PdfMarker.defaultColorValue,
+      size: size ?? PdfMarker.defaultSize,
+      freehandPoints: points,
+    );
+    await StorageService.markersBox.put(marker.id, marker);
+    notifyListeners();
+    return marker;
+  }
+
   Future<void> updateMarkerNote(String markerId, String note) async {
     final marker = StorageService.markersBox.get(markerId);
     if (marker == null) return;
@@ -486,6 +518,21 @@ class ProjectProvider extends ChangeNotifier {
   /// 番号ラベルの位置をアンカーに戻す(オフセットをリセット)
   Future<void> resetMarkerLabelOffset(String markerId) async {
     await updateMarkerLabelOffset(markerId, 0.0, 0.0);
+  }
+
+  /// フリーハンド(自由描画)マーカーの軌跡全体をドラッグで移動した際に、
+  /// 新しい軌跡(相対座標のリスト)を保存する。先頭の点をアンカー(dx, dy)
+  /// としても更新しておく(マーカー一覧表示等での位置参照に使うため)。
+  Future<void> updateMarkerFreehandPoints(String markerId, List<double> points) async {
+    final marker = StorageService.markersBox.get(markerId);
+    if (marker == null) return;
+    marker.freehandPoints = points;
+    if (points.length >= 2) {
+      marker.dx = points[0].clamp(0.0, 1.0);
+      marker.dy = points[1].clamp(0.0, 1.0);
+    }
+    await marker.save();
+    notifyListeners();
   }
 
   Future<void> removeMarker(String markerId) async {

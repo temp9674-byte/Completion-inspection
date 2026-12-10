@@ -45,6 +45,16 @@ class MarkerAnnotatedImage extends StatefulWidget {
   final void Function(PdfMarker marker, double dx, double dy) onUpdateAnchor;
   final void Function(PdfMarker marker, double labelDx, double labelDy) onUpdateLabelOffset;
 
+  // ---- フリーハンド(赤ペンの自由描画)関連 ----
+  // markerMode中に選択中の種別がtypeFreehandの場合にtrueになる。
+  // trueの間は、タップではなく指でなぞる(パン操作)ことで新規マーカーを
+  // 作成する動作に切り替わる。
+  final bool freehandMode;
+  final int freehandColorValue;
+  final double freehandSize;
+  final void Function(List<double> relativePoints)? onAddFreehandMarker;
+  final void Function(PdfMarker marker, List<double> relativePoints)? onUpdateFreehandPoints;
+
   // ---- 水道・電気メーター№情報ボックス(オプション) ----
   // meterInfoBuilder が非nullの場合、meterInfoDx/Dy の位置に表示する。
   // meterInfoPlacementMode が true の間は、タップで位置を指定できる
@@ -70,6 +80,11 @@ class MarkerAnnotatedImage extends StatefulWidget {
     this.meterInfoDy,
     this.meterInfoPlacementMode = false,
     this.onSetMeterInfoPosition,
+    this.freehandMode = false,
+    this.freehandColorValue = PdfMarker.defaultColorValue,
+    this.freehandSize = PdfMarker.defaultSize,
+    this.onAddFreehandMarker,
+    this.onUpdateFreehandPoints,
   });
 
   @override
@@ -88,6 +103,18 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
   bool _draggingMeterInfo = false;
   Offset _meterInfoDragDelta = Offset.zero;
 
+  // ---- フリーハンド(赤ペンの自由描画)描画中の状態 ----
+  // なぞっている最中の軌跡(画面上のピクセル座標のリスト)。
+  // 確定(指を離した時点)で相対座標に変換して保存する。
+  List<Offset>? _freehandDrawingPoints;
+
+  // 既存のフリーハンドマーカー全体をドラッグで移動する際の状態
+  String? _draggingFreehandMarkerId;
+  Offset _freehandDragPixelDelta = Offset.zero;
+
+  bool get _isBusyDragging =>
+      _draggingMarkerId != null || _draggingMeterInfo || _draggingFreehandMarkerId != null;
+
   @override
   Widget build(BuildContext context) {
     final meterInfoActive =
@@ -95,30 +122,53 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
     return InteractiveViewer(
       minScale: 1.0,
       maxScale: 4.0,
-      // マーカー(アンカーやラベル)・メーター情報ボックスをドラッグしている間は、
+      // マーカー(アンカーやラベル)・メーター情報ボックス・フリーハンド描画中は、
       // 画像全体のパン操作と競合しないように一時的に無効化する。
-      panEnabled: _draggingMarkerId == null && !_draggingMeterInfo,
+      panEnabled: !_isBusyDragging && _freehandDrawingPoints == null,
       child: Center(
         child: AspectRatio(
           aspectRatio: widget.aspectRatio,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final size = constraints.biggest;
+              final freehandActive = widget.markerMode && widget.freehandMode;
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTapUp: widget.meterInfoPlacementMode
-                    ? (details) {
-                        final dx = (details.localPosition.dx / size.width).clamp(0.0, 1.0);
-                        final dy = (details.localPosition.dy / size.height).clamp(0.0, 1.0);
-                        widget.onSetMeterInfoPosition?.call(dx, dy);
-                      }
-                    : widget.markerMode
+                onTapUp: freehandActive
+                    ? null
+                    : widget.meterInfoPlacementMode
                         ? (details) {
                             final dx = (details.localPosition.dx / size.width).clamp(0.0, 1.0);
                             final dy = (details.localPosition.dy / size.height).clamp(0.0, 1.0);
-                            widget.onTapAddMarker(dx, dy);
+                            widget.onSetMeterInfoPosition?.call(dx, dy);
                           }
-                        : null,
+                        : widget.markerMode
+                            ? (details) {
+                                final dx = (details.localPosition.dx / size.width).clamp(0.0, 1.0);
+                                final dy = (details.localPosition.dy / size.height).clamp(0.0, 1.0);
+                                widget.onTapAddMarker(dx, dy);
+                              }
+                            : null,
+                onPanStart: freehandActive
+                    ? (details) {
+                        setState(() {
+                          _freehandDrawingPoints = [details.localPosition];
+                        });
+                      }
+                    : null,
+                onPanUpdate: freehandActive
+                    ? (details) {
+                        setState(() {
+                          _freehandDrawingPoints = [
+                            ...?_freehandDrawingPoints,
+                            details.localPosition,
+                          ];
+                        });
+                      }
+                    : null,
+                onPanEnd: freehandActive
+                    ? (_) => _finishFreehandDrawing(size)
+                    : null,
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -142,6 +192,32 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
                         ),
                       ),
                     ),
+                    // 確定済みのフリーハンド軌跡(ドラッグによる全体移動に対応)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          painter: _FreehandPainter(
+                            markers: widget.markers,
+                            size: size,
+                            draggingMarkerId: _draggingFreehandMarkerId,
+                            dragPixelDelta: _freehandDragPixelDelta,
+                          ),
+                        ),
+                      ),
+                    ),
+                    // 描画中(確定前)の軌跡のプレビュー
+                    if (_freehandDrawingPoints != null)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _FreehandDraftPainter(
+                              points: _freehandDrawingPoints!,
+                              color: Color(widget.freehandColorValue),
+                              strokeWidth: math.max(2.0, widget.freehandSize * 0.22),
+                            ),
+                          ),
+                        ),
+                      ),
                     for (final m in widget.markers) ..._buildMarkerWidgets(m, size),
                     if (meterInfoActive)
                       ..._buildMeterInfoWidget(size),
@@ -153,6 +229,20 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
         ),
       ),
     );
+  }
+
+  /// フリーハンド描画を指を離した時点で確定させ、相対座標に変換して保存する。
+  /// 2点未満(ほぼタップのみ)の場合は誤操作とみなして破棄する。
+  void _finishFreehandDrawing(Size size) {
+    final pixelPoints = _freehandDrawingPoints;
+    setState(() => _freehandDrawingPoints = null);
+    if (pixelPoints == null || pixelPoints.length < 2) return;
+    final relativePoints = <double>[];
+    for (final p in pixelPoints) {
+      relativePoints.add((p.dx / size.width).clamp(0.0, 1.0));
+      relativePoints.add((p.dy / size.height).clamp(0.0, 1.0));
+    }
+    widget.onAddFreehandMarker?.call(relativePoints);
   }
 
   /// 水道・電気メーター情報ボックスの表示ウィジェット。
@@ -209,6 +299,10 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
   /// - レ点/○チェック等のスタンプ系タイプ: アンカーとラベルを分離せず、
   ///   タップした位置に1つのスタンプとして表示し、そのままドラッグで移動する。
   List<Widget> _buildMarkerWidgets(PdfMarker m, Size size) {
+    if (m.markerType == PdfMarker.typeFreehand) {
+      return _buildFreehandHitArea(m, size);
+    }
+
     final isStampType = m.markerType == PdfMarker.typeCheckV ||
         m.markerType == PdfMarker.typeHollowCircle;
 
@@ -371,6 +465,78 @@ class _MarkerAnnotatedImageState extends State<MarkerAnnotatedImage> {
     ];
   }
 
+  /// フリーハンド(自由描画)マーカーのタップ・ドラッグ操作領域を生成する。
+  /// 軌跡全体を囲む矩形(バウンディングボックス)に当たり判定を置き、
+  /// タップで編集ダイアログを開き、ドラッグで軌跡全体を平行移動できるようにする。
+  List<Widget> _buildFreehandHitArea(PdfMarker m, Size size) {
+    final points = m.freehandPoints;
+    if (points == null || points.length < 4) return const [];
+
+    double minX = double.infinity, minY = double.infinity;
+    double maxX = -double.infinity, maxY = -double.infinity;
+    for (var i = 0; i + 1 < points.length; i += 2) {
+      final x = points[i] * size.width;
+      final y = points[i + 1] * size.height;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+
+    const padding = 10.0;
+    Offset dragOffset = Offset.zero;
+    if (_draggingFreehandMarkerId == m.id) {
+      dragOffset = _freehandDragPixelDelta;
+    }
+
+    final left = minX - padding + dragOffset.dx;
+    final top = minY - padding + dragOffset.dy;
+    final width = (maxX - minX) + padding * 2;
+    final height = (maxY - minY) + padding * 2;
+
+    return [
+      Positioned(
+        left: left,
+        top: top,
+        width: width,
+        height: height,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => widget.onTapMarker(m),
+          onPanStart: (_) {
+            setState(() {
+              _draggingFreehandMarkerId = m.id;
+              _freehandDragPixelDelta = Offset.zero;
+            });
+          },
+          onPanUpdate: (details) {
+            setState(() => _freehandDragPixelDelta += details.delta);
+          },
+          onPanEnd: (_) => _finishFreehandDrag(m, size),
+        ),
+      ),
+    ];
+  }
+
+  void _finishFreehandDrag(PdfMarker m, Size size) {
+    final delta = _freehandDragPixelDelta;
+    setState(() {
+      _draggingFreehandMarkerId = null;
+      _freehandDragPixelDelta = Offset.zero;
+    });
+    if (delta == Offset.zero) return;
+    final points = m.freehandPoints;
+    if (points == null) return;
+    final relDx = delta.dx / size.width;
+    final relDy = delta.dy / size.height;
+    final newPoints = <double>[];
+    for (var i = 0; i + 1 < points.length; i += 2) {
+      newPoints.add((points[i] + relDx).clamp(0.0, 1.0));
+      newPoints.add((points[i + 1] + relDy).clamp(0.0, 1.0));
+    }
+    widget.onUpdateFreehandPoints?.call(m, newPoints);
+  }
+
   /// ドラッグ終了時に、画面上のピクセル移動量を相対座標(0.0〜1.0)に変換して
   /// 保存処理を呼び出す。
   void _finishDrag(PdfMarker m, Size size) {
@@ -475,6 +641,95 @@ class _LeaderLinePainter extends CustomPainter {
         oldDelegate.draggingMarkerId != draggingMarkerId ||
         oldDelegate.draggingIsAnchor != draggingIsAnchor ||
         oldDelegate.dragPixelDelta != dragPixelDelta;
+  }
+}
+
+/// 確定済みのフリーハンド(自由描画)マーカーの軌跡を描画するペインター。
+/// ドラッグで全体を移動中の場合は、その分だけオフセットして描画する。
+class _FreehandPainter extends CustomPainter {
+  final List<PdfMarker> markers;
+  final Size size;
+  final String? draggingMarkerId;
+  final Offset dragPixelDelta;
+
+  _FreehandPainter({
+    required this.markers,
+    required this.size,
+    required this.draggingMarkerId,
+    required this.dragPixelDelta,
+  });
+
+  @override
+  void paint(Canvas canvas, Size canvasSize) {
+    for (final m in markers) {
+      if (m.markerType != PdfMarker.typeFreehand) continue;
+      final points = m.freehandPoints;
+      if (points == null || points.length < 4) continue;
+
+      final offset = draggingMarkerId == m.id ? dragPixelDelta : Offset.zero;
+      final path = Path();
+      for (var i = 0; i + 1 < points.length; i += 2) {
+        final p = Offset(points[i] * size.width, points[i + 1] * size.height) + offset;
+        if (i == 0) {
+          path.moveTo(p.dx, p.dy);
+        } else {
+          path.lineTo(p.dx, p.dy);
+        }
+      }
+
+      final strokeWidth = math.max(2.0, m.size * 0.22);
+      final paint = Paint()
+        ..color = Color(m.colorValue)
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FreehandPainter oldDelegate) {
+    return oldDelegate.markers != markers ||
+        oldDelegate.size != size ||
+        oldDelegate.draggingMarkerId != draggingMarkerId ||
+        oldDelegate.dragPixelDelta != dragPixelDelta;
+  }
+}
+
+/// 描画中(まだ確定していない)フリーハンドの軌跡をプレビュー表示するペインター。
+class _FreehandDraftPainter extends CustomPainter {
+  final List<Offset> points;
+  final Color color;
+  final double strokeWidth;
+
+  _FreehandDraftPainter({
+    required this.points,
+    required this.color,
+    required this.strokeWidth,
+  });
+
+  @override
+  void paint(Canvas canvas, Size canvasSize) {
+    if (points.length < 2) return;
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (final p in points.skip(1)) {
+      path.lineTo(p.dx, p.dy);
+    }
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _FreehandDraftPainter oldDelegate) {
+    return oldDelegate.points != points ||
+        oldDelegate.color != color ||
+        oldDelegate.strokeWidth != strokeWidth;
   }
 }
 
@@ -660,29 +915,42 @@ Future<MarkerEditResult?> showMarkerEditDialog(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('種類', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: typeOptions.map((t) {
-                  final isSelected = selectedType == t.$1;
-                  return ChoiceChip(
-                    label: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(t.$2, size: 16, color: isSelected ? Colors.white : const Color(0xFF1565C0)),
-                        const SizedBox(width: 4),
-                        Text(t.$3),
-                      ],
-                    ),
-                    selected: isSelected,
-                    selectedColor: const Color(0xFF1565C0),
-                    labelStyle: TextStyle(color: isSelected ? Colors.white : Colors.black87, fontSize: 12),
-                    onSelected: (_) => setStateDialog(() => selectedType = t.$1),
-                  );
-                }).toList(),
-              ),
+              // フリーハンド(自由描画)マーカーは軌跡データを持つため、他の
+              // 種類(番号・線・チェック等)への変更は不可とし、種類選択欄自体を
+              // 表示しない(色・大きさの変更と削除のみ行える)。
+              if (marker.markerType != PdfMarker.typeFreehand) ...[
+                const Text('種類', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: typeOptions.map((t) {
+                    final isSelected = selectedType == t.$1;
+                    return ChoiceChip(
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(t.$2, size: 16, color: isSelected ? Colors.white : const Color(0xFF1565C0)),
+                          const SizedBox(width: 4),
+                          Text(t.$3),
+                        ],
+                      ),
+                      selected: isSelected,
+                      selectedColor: const Color(0xFF1565C0),
+                      labelStyle: TextStyle(color: isSelected ? Colors.white : Colors.black87, fontSize: 12),
+                      onSelected: (_) => setStateDialog(() => selectedType = t.$1),
+                    );
+                  }).toList(),
+                ),
+              ] else ...[
+                Row(
+                  children: const [
+                    Icon(Icons.edit, size: 16, color: Color(0xFF1565C0)),
+                    SizedBox(width: 6),
+                    Text('フリーハンド(自由描画)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                  ],
+                ),
+              ],
               if (selectedType == PdfMarker.typeNumber) ...[
                 const SizedBox(height: 16),
                 TextField(
@@ -810,7 +1078,12 @@ Future<MarkerEditResult?> showMarkerEditDialog(
                       : '※ 線の先端(丸いハンドル)をドラッグすると、好きな方向・長さに線を引っ張れます。タップした位置(アンカー)は白丸で表示され、こちらもドラッグで微調整できます。',
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                 ),
-              ] else
+              ] else if (selectedType == PdfMarker.typeFreehand)
+                Text(
+                  '※ なぞった線の形は変更できません。ドラッグすると線全体を移動できます。形を描き直したい場合は削除してから描き直してください。',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                )
+              else
                 Text(
                   '※ マーカーは直接ドラッグして位置を調整できます。',
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade600),

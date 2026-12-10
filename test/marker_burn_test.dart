@@ -159,6 +159,48 @@ void main() {
     expect(burned, isNotEmpty);
   });
 
+  test('フリーハンド(自由描画)マーカーも焼き込める(クラッシュしない)', () async {
+    final original = await _createDummyPngBytes();
+    final marker = PdfMarker(
+      id: 'm5',
+      pdfId: 'pdf-1',
+      pageNumber: 1,
+      dx: 0.1,
+      dy: 0.1,
+      number: 1,
+      createdAt: DateTime(2025, 1, 1),
+      markerType: PdfMarker.typeFreehand,
+      freehandPoints: [0.1, 0.1, 0.2, 0.3, 0.4, 0.5, 0.5, 0.2],
+    );
+
+    final burned = await MarkerBurnService.burnMarkersOnImage(
+      imageBytes: original,
+      markers: [marker],
+    );
+    expect(burned, isNotEmpty);
+  });
+
+  test('フリーハンドで点が不十分(1点のみ)な場合も焼き込みでクラッシュしない', () async {
+    final original = await _createDummyPngBytes();
+    final marker = PdfMarker(
+      id: 'm6',
+      pdfId: 'pdf-1',
+      pageNumber: 1,
+      dx: 0.1,
+      dy: 0.1,
+      number: 1,
+      createdAt: DateTime(2025, 1, 1),
+      markerType: PdfMarker.typeFreehand,
+      freehandPoints: [0.1, 0.1],
+    );
+
+    final burned = await MarkerBurnService.burnMarkersOnImage(
+      imageBytes: original,
+      markers: [marker],
+    );
+    expect(burned, isNotEmpty);
+  });
+
   test('水道・電気メーター情報ボックスを焼き込める(白背景ボックスが描画される)', () async {
     final original = await _createDummyPngBytes(width: 400, height: 300);
 
