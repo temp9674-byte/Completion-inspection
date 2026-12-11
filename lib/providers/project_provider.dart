@@ -311,11 +311,27 @@ class ProjectProvider extends ChangeNotifier {
   /// 切り抜き範囲が適用される。ファイル名は「元名_役割名」(役割未設定
   /// の場合は「元名_切り抜き」)とし、一覧で見分けられるようにする。
   /// 4分割プリセットのように複数件を一括作成する場合は [specs] に
-  /// 複数渡す。作成した図面のリストを返す。
-  Future<List<DrawingPdf>> addCroppedDrawings(
+  /// 複数渡す。作成した図面と、役割が重なったため自動で未割り当てに
+  /// 変更した既存図面のファイル名リストを返す。
+  ///
+  /// 切り抜きと同じ役割の既存図面(元図面を含む)が残っていると、Excel
+  /// 書き出しでは先に追加された既存図面が優先され、切り抜きではなく
+  /// 全体図が入ってしまうため、重なる既存図面の役割を自動で外す。
+  Future<CropAddResult> addCroppedDrawings(
     DrawingPdf source,
     List<DrawingCropSpec> specs,
   ) async {
+    final newRoles = specs.map((spec) => spec.role).whereType<String>().toSet();
+    final unassignedNames = <String>[];
+    if (newRoles.isNotEmpty) {
+      for (final existing in currentPdfs) {
+        if (existing.role != null && newRoles.contains(existing.role)) {
+          existing.role = null;
+          await existing.save();
+          unassignedNames.add(existing.fileName);
+        }
+      }
+    }
     final created = <DrawingPdf>[];
     for (final spec in specs) {
       final roleLabel =
@@ -337,10 +353,10 @@ class ProjectProvider extends ChangeNotifier {
       _current.pdfIds.add(drawing.id);
       created.add(drawing);
     }
-    if (created.isNotEmpty) {
+    if (created.isNotEmpty || unassignedNames.isNotEmpty) {
       await _touchAndSave();
     }
-    return created;
+    return CropAddResult(created: created, unassignedNames: unassignedNames);
   }
 
   /// 切り抜き図面のファイル名を作る(例: 平面図.pdf → 平面図_平面図1階.pdf)。
@@ -678,4 +694,15 @@ class ProjectProvider extends ChangeNotifier {
     await StorageService.savePlaceOptions(options);
     notifyListeners();
   }
+}
+
+/// 切り抜き図面の追加結果。
+class CropAddResult {
+  /// 作成した切り抜き図面。
+  final List<DrawingPdf> created;
+
+  /// 役割が重なったため自動で未割り当てに変更した既存図面のファイル名。
+  final List<String> unassignedNames;
+
+  const CropAddResult({required this.created, required this.unassignedNames});
 }

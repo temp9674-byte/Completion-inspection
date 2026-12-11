@@ -161,14 +161,22 @@ class _CropEditorScreenState extends State<CropEditorScreen> {
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final created = await provider.addCroppedDrawings(
+      final result = await provider.addCroppedDrawings(
         widget.source,
         _buildSpecs(),
       );
+      final unassignedNote = result.unassignedNames.isEmpty
+          ? ''
+          : '\n役割が重なったため「${result.unassignedNames.join('、')}」を未割り当てにしました';
       messenger.showSnackBar(
-        SnackBar(content: Text('切り抜き図面を${created.length}件追加しました')),
+        SnackBar(
+          content: Text(
+            '切り抜き図面を${result.created.length}件追加しました$unassignedNote',
+          ),
+          duration: Duration(seconds: result.unassignedNames.isEmpty ? 4 : 6),
+        ),
       );
-      navigator.pop(created.length);
+      navigator.pop(result.created.length);
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);

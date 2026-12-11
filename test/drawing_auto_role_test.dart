@@ -91,4 +91,35 @@ void main() {
     final updated = StorageService.drawingsBox.get(drawing.id);
     expect(updated!.role, DrawingRole.sitePlan);
   });
+
+  test('切り抜き追加時、役割が重なる既存図面は自動で未割り当てになる', () async {
+    final provider = ProjectProvider();
+    final source = DrawingPdf(
+      id: 'src',
+      fileName: '平面図.pdf',
+      bytes: Uint8List.fromList([1, 2, 3]),
+      addedAt: DateTime.now(),
+      mimeType: 'application/pdf',
+      role: DrawingRole.floor1,
+    );
+    await StorageService.drawingsBox.put(source.id, source);
+    provider.current.pdfIds.add(source.id);
+    await provider.current.save();
+
+    final result = await provider.addCroppedDrawings(source, [
+      const DrawingCropSpec(
+        page: 1,
+        left: 0,
+        top: 0,
+        right: 0.5,
+        bottom: 1,
+        role: DrawingRole.floor1,
+      ),
+    ]);
+
+    expect(result.created.length, 1);
+    expect(result.created.first.role, DrawingRole.floor1);
+    expect(result.unassignedNames, ['平面図.pdf']);
+    expect(StorageService.drawingsBox.get('src')!.role, isNull);
+  });
 }
