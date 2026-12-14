@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:archive/archive.dart';
@@ -155,7 +156,7 @@ class ExcelTemplateService {
     );
 
     // テンプレート内の元の図面サンプル画像(xl/media/imageN.png)をrIdごとに
-    // 引いておく(差し替え判定・クロップ計算に元画像の枠アスペクト比が必要)。
+    // 引いておく(差し替え判定に使う)。
     final mediaByFileName = <String, List<int>>{
       for (final f in archive.files)
         if (f.name.startsWith('xl/media/')) f.name: f.content as List<int>,
@@ -373,9 +374,12 @@ class ExcelTemplateService {
   }
 
   /// drawing1.xml / drawing1.xml.rels を解析し、[drawingImagesByRole] に
-  /// 従って画像を差し替える(枠の位置・サイズ(xfrm)はテンプレートのまま、
-  /// blipの参照先画像バイト列と、アスペクト比差分を吸収するsrcRect(クロップ)
-  /// だけを変更する)。該当する役割タグの画像が渡されなかった枠は、
+  /// 従って画像を差し替える(枠の位置・サイズ(xfrm)はテンプレートのまま)。
+  /// 画像側は、白い余白を自動で切り落としたうえで、枠のアスペクト比に
+  /// 合わせて白でパディングする contain 方式に加工してから差し込むため、
+  /// 切り抜いた範囲全体が欠けずに枠いっぱいに最大表示される
+  /// (srcRectによる中央クロップは行わず、全辺0にする)。
+  /// 該当する役割タグの画像が渡されなかった枠は、
   /// <twoCellAnchor>要素ごと削除して空欄にする。
   ///
   /// 戻り値には、差し替え後のdrawing1.xml/.relsバイト列に加えて、
@@ -443,31 +447,35 @@ class ExcelTemplateService {
         continue;
       }
 
-      // 枠の表示サイズ(xfrmのext: cx/cy、EMU単位)に対して、実際の画像の
-      // アスペクト比が異なる場合はsrcRect(パーセンテージ指定のクロップ)で
-      // 中央部分を切り出す(引き伸ばしによる歪みを避けるため)。
+      // 枠の表示サイズ(xfrmのext: cx/cy、EMU単位)に合わせて画像を加工する。
+      // 以前はsrcRectで中央クロップ(cover)していたため、切り抜き範囲の端
+      // (マーカー等)が欠けたり、切り抜き画像に含まれる白い余白の分だけ
+      // 図面が枠の中で小さく表示されたりしていた。現在は、白い余白を
+      // 切り落としてから枠のアスペクト比に白パディングする contain 方式で、
+      // 切り抜いた範囲全体が欠けずに最大表示される。
       final spPr = pic.findElements('spPr', namespace: _xdrNs).firstOrNull;
       final xfrm = spPr?.findElements('xfrm', namespace: _aNs).firstOrNull;
       final ext = xfrm?.findElements('ext', namespace: _aNs).firstOrNull;
       final frameCx = double.tryParse(ext?.getAttribute('cx') ?? '');
       final frameCy = double.tryParse(ext?.getAttribute('cy') ?? '');
 
-      final imageSize = await _decodeImageSize(replacementBytes);
-
-      if (blipFill != null && imageSize != null && frameCx != null && frameCy != null) {
-        final crop = _computeCenterCropPercent(
-          frameWidth: frameCx,
-          frameHeight: frameCy,
-          imageWidth: imageSize.width,
-          imageHeight: imageSize.height,
-        );
-        _applySrcRect(blipFill, crop);
+      var fittedBytes = replacementBytes;
+      if (frameCx != null && frameCy != null && frameCx > 0 && frameCy > 0) {
+        // 加工に失敗した場合(全白・デコード不可等)は元画像のまま使う。
+        fittedBytes =
+            await _fitImageToFrame(replacementBytes, frameCx / frameCy) ??
+                replacementBytes;
+        // テンプレート側のsrcRect(サンプル画像用のクロップ指定)が残っていると
+        // 差し替え後の画像まで切り取られてしまうため、必ず全辺0にする。
+        if (blipFill != null) {
+          _applyZeroSrcRect(blipFill);
+        }
       }
 
       // 画像本体(xl/media/imageN.png)を実際の図面画像バイト列に差し替える。
       // rIdやファイル名・拡張子はテンプレートのまま変更しない
       // (内容(PNG/JPEG問わずバイト列)だけをすり替える)。
-      mediaReplacements[fileName] = replacementBytes;
+      mediaReplacements[fileName] = fittedBytes;
 
       // デバッグ・保守用に枠の名前をわかりやすくしておく(任意)
       if (cNvPr != null) {
@@ -486,77 +494,129 @@ class ExcelTemplateService {
     );
   }
 
-  /// PNG/JPEG等の画像バイト列から幅・高さ(px)を取得する。
-  static Future<ui.Size?> _decodeImageSize(Uint8List bytes) async {
+  /// 画像バイト列を、枠のアスペクト比([frameAspect] = 幅/高さ)に
+  /// 合わせたPNGバイト列に加工して返す。
+  ///
+  /// 手順:
+  /// 1. ほぼ白のピクセルだけの余白を上下左右から切り落とす
+  ///    (数px〜1%程度の余白は残す。赤いマーカー等の非白ピクセルは残る)。
+  /// 2. 切り落とし後の画像を、枠のアスペクト比の白いキャンバスの中央に
+  ///    最大サイズで配置する(contain)。端が欠けることはない。
+  ///
+  /// 全白画像・デコード失敗・再エンコード失敗の場合は null を返し、
+  /// 呼び出し側は元画像をそのまま使う。余白が無くアスペクト比もほぼ
+  /// 一致する場合は、再エンコードを避けて元バイト列をそのまま返す。
+  static Future<Uint8List?> _fitImageToFrame(
+    Uint8List bytes,
+    double frameAspect,
+  ) async {
+    ui.Image? image;
+    ui.Image? outputImage;
     try {
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
-      final size = ui.Size(
-        frame.image.width.toDouble(),
-        frame.image.height.toDouble(),
+      image = frame.image;
+      final width = image.width;
+      final height = image.height;
+      if (width <= 0 || height <= 0) return null;
+
+      final rgbaData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (rgbaData == null) return null;
+      final rgba = rgbaData.buffer.asUint8List(
+        rgbaData.offsetInBytes,
+        rgbaData.lengthInBytes,
       );
-      frame.image.dispose();
-      return size;
+      final bounds = ExcelDrawingImageFitter.findNonWhiteBounds(
+        rgba: rgba,
+        width: width,
+        height: height,
+      );
+      if (bounds == null) return null; // 全白(または不正なデータ)
+
+      final contentAspect = bounds.width / bounds.height;
+      final coversWholeImage = bounds.left == 0 &&
+          bounds.top == 0 &&
+          bounds.right == width &&
+          bounds.bottom == height;
+      if (coversWholeImage && (contentAspect - frameAspect).abs() < 0.005) {
+        return bytes;
+      }
+
+      final layout = ExcelDrawingImageFitter.computeContainLayout(
+        contentWidth: bounds.width,
+        contentHeight: bounds.height,
+        frameAspect: frameAspect,
+      );
+
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(
+        recorder,
+        ui.Rect.fromLTWH(
+          0,
+          0,
+          layout.canvasWidth.toDouble(),
+          layout.canvasHeight.toDouble(),
+        ),
+      );
+      // パディング部分は白で埋める(Excelのシート背景と馴染ませる)。
+      canvas.drawRect(
+        ui.Rect.fromLTWH(
+          0,
+          0,
+          layout.canvasWidth.toDouble(),
+          layout.canvasHeight.toDouble(),
+        ),
+        ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+      );
+      canvas.drawImageRect(
+        image,
+        ui.Rect.fromLTRB(
+          bounds.left.toDouble(),
+          bounds.top.toDouble(),
+          bounds.right.toDouble(),
+          bounds.bottom.toDouble(),
+        ),
+        ui.Rect.fromLTWH(
+          layout.destLeft,
+          layout.destTop,
+          layout.destWidth,
+          layout.destHeight,
+        ),
+        ui.Paint()..filterQuality = ui.FilterQuality.high,
+      );
+
+      final picture = recorder.endRecording();
+      outputImage = await picture.toImage(layout.canvasWidth, layout.canvasHeight);
+      final byteData = await outputImage.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) return null;
+      return byteData.buffer.asUint8List();
     } catch (_) {
       return null;
+    } finally {
+      image?.dispose();
+      outputImage?.dispose();
     }
   }
 
-  /// 枠(frameWidth x frameHeight, 任意単位)に対して画像(imageWidth x
-  /// imageHeight, px)を「引き伸ばさず中央をクロップして埋める」場合に必要な
-  /// srcRect(l/t/r/b, 単位: 1000分の1パーセント= 1/1000%)を計算する。
-  /// アスペクト比が同じ(ほぼ一致)の場合は全辺0(クロップ無し)を返す。
-  static _CropPercent _computeCenterCropPercent({
-    required double frameWidth,
-    required double frameHeight,
-    required double imageWidth,
-    required double imageHeight,
-  }) {
-    if (frameWidth <= 0 || frameHeight <= 0 || imageWidth <= 0 || imageHeight <= 0) {
-      return const _CropPercent(l: 0, t: 0, r: 0, b: 0);
-    }
-    final frameAspect = frameWidth / frameHeight;
-    final imageAspect = imageWidth / imageHeight;
-
-    // 許容誤差(0.5%)以内ならクロップ不要とみなす
-    if ((frameAspect - imageAspect).abs() < 0.005) {
-      return const _CropPercent(l: 0, t: 0, r: 0, b: 0);
-    }
-
-    if (imageAspect > frameAspect) {
-      // 画像の方が横長 → 左右をクロップ
-      final visibleWidthRatio = frameAspect / imageAspect;
-      final cropRatio = (1.0 - visibleWidthRatio) / 2.0;
-      final cropThousandthsPercent = (cropRatio * 100000).round().clamp(0, 50000);
-      return _CropPercent(l: cropThousandthsPercent, t: 0, r: cropThousandthsPercent, b: 0);
-    } else {
-      // 画像の方が縦長 → 上下をクロップ
-      final visibleHeightRatio = imageAspect / frameAspect;
-      final cropRatio = (1.0 - visibleHeightRatio) / 2.0;
-      final cropThousandthsPercent = (cropRatio * 100000).round().clamp(0, 50000);
-      return _CropPercent(l: 0, t: cropThousandthsPercent, r: 0, b: cropThousandthsPercent);
-    }
-  }
-
-  /// <a:blipFill>内の<a:srcRect>要素を[crop]の値で作成・更新する。
+  /// <a:blipFill>内の<a:srcRect>要素を全辺0(クロップ無し)に作成・更新する。
   /// 既存のsrcRect要素があれば属性だけ更新し、無ければ<a:blip>の直後
   /// (<a:stretch>の前)に新規作成する。
-  static void _applySrcRect(XmlElement blipFill, _CropPercent crop) {
+  static void _applyZeroSrcRect(XmlElement blipFill) {
     final existing = blipFill.findElements('srcRect', namespace: _aNs).firstOrNull;
     if (existing != null) {
-      existing.setAttribute('l', '${crop.l}');
-      existing.setAttribute('t', '${crop.t}');
-      existing.setAttribute('r', '${crop.r}');
-      existing.setAttribute('b', '${crop.b}');
+      existing.setAttribute('l', '0');
+      existing.setAttribute('t', '0');
+      existing.setAttribute('r', '0');
+      existing.setAttribute('b', '0');
       return;
     }
     final blip = blipFill.findElements('blip', namespace: _aNs).firstOrNull;
     final newSrcRect = XmlElement(XmlName('srcRect', 'a'));
     newSrcRect.setAttribute('xmlns:a', _aNs);
-    newSrcRect.setAttribute('l', '${crop.l}');
-    newSrcRect.setAttribute('t', '${crop.t}');
-    newSrcRect.setAttribute('r', '${crop.r}');
-    newSrcRect.setAttribute('b', '${crop.b}');
+    newSrcRect.setAttribute('l', '0');
+    newSrcRect.setAttribute('t', '0');
+    newSrcRect.setAttribute('r', '0');
+    newSrcRect.setAttribute('b', '0');
     if (blip != null) {
       final idx = blipFill.children.indexOf(blip);
       blipFill.children.insert(idx + 1, newSrcRect);
@@ -851,14 +911,161 @@ class _PatchedDrawing {
   });
 }
 
-/// OOXMLの<a:srcRect>で使われる「1/1000パーセント」単位のクロップ量
-/// (l=左, t=上, r=右, b=下。すべて0の場合はクロップ無し=全体表示)。
-class _CropPercent {
-  final int l;
-  final int t;
-  final int r;
-  final int b;
-  const _CropPercent({required this.l, required this.t, required this.r, required this.b});
+/// 非白ピクセルを含む範囲(右・下は排他)。[ExcelDrawingImageFitter] 用。
+class NonWhiteBounds {
+  final int left;
+  final int top;
+  final int right;
+  final int bottom;
+  const NonWhiteBounds({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+  });
+
+  int get width => right - left;
+  int get height => bottom - top;
+}
+
+/// contain 配置の計算結果。キャンバス寸法と、その中での描画先矩形。
+class ContainFitLayout {
+  final int canvasWidth;
+  final int canvasHeight;
+  final double destLeft;
+  final double destTop;
+  final double destWidth;
+  final double destHeight;
+  const ContainFitLayout({
+    required this.canvasWidth,
+    required this.canvasHeight,
+    required this.destLeft,
+    required this.destTop,
+    required this.destWidth,
+    required this.destHeight,
+  });
+}
+
+/// Excel図面枠への画像フィット計算(純粋関数)。
+///
+/// 切り抜き画像に含まれる白い余白を切り落とし、枠のアスペクト比に
+/// 白パディングして全体を欠けずに最大表示するための計算を担う。
+class ExcelDrawingImageFitter {
+  /// 「ほぼ白」とみなすしきい値。R/G/Bすべてがこの値以上なら白扱い。
+  /// JPEGの圧縮ノイズ程度の薄い灰色は余白として切り落とせる一方、
+  /// 図面の線や赤いマーカーは非白として必ず残る。
+  static const int defaultWhiteThreshold = 248;
+
+  /// RGBAバイト列([rgba]、1ピクセル4バイト)から、非白ピクセルを含む
+  /// 範囲を求める。範囲の周囲には数px〜画像寸法の1%程度の余白を残す
+  /// (端の線やマーカーが窮屈にならないように)。
+  ///
+  /// 全白・データ長不足・寸法不正の場合は null を返す。
+  /// 透明ピクセル(alphaがほぼ0)は白として扱う。
+  static NonWhiteBounds? findNonWhiteBounds({
+    required Uint8List rgba,
+    required int width,
+    required int height,
+    int whiteThreshold = defaultWhiteThreshold,
+  }) {
+    if (width <= 0 || height <= 0) return null;
+    if (rgba.length < width * height * 4) return null;
+
+    bool isNonWhite(int x, int y) {
+      final i = (y * width + x) * 4;
+      final a = rgba[i + 3];
+      if (a < 16) return false; // ほぼ透明 = 余白扱い
+      return rgba[i] < whiteThreshold ||
+          rgba[i + 1] < whiteThreshold ||
+          rgba[i + 2] < whiteThreshold;
+    }
+
+    bool rowHasContent(int y) {
+      for (var x = 0; x < width; x++) {
+        if (isNonWhite(x, y)) return true;
+      }
+      return false;
+    }
+
+    bool colHasContent(int x, int top, int bottom) {
+      for (var y = top; y < bottom; y++) {
+        if (isNonWhite(x, y)) return true;
+      }
+      return false;
+    }
+
+    // 端から内側へ走査し、最初に非白ピクセルを含む行・列で止める
+    // (余白部分だけを走査するので、大きな画像でも速い)。
+    var top = 0;
+    while (top < height && !rowHasContent(top)) {
+      top++;
+    }
+    if (top >= height) return null; // 全白
+    var bottom = height;
+    while (bottom > top + 1 && !rowHasContent(bottom - 1)) {
+      bottom--;
+    }
+    var left = 0;
+    while (left < width && !colHasContent(left, top, bottom)) {
+      left++;
+    }
+    var right = width;
+    while (right > left + 1 && !colHasContent(right - 1, top, bottom)) {
+      right--;
+    }
+
+    // 数px〜1%程度の余白を残す(画像の端でクランプ)。
+    final margin = math.max(4, (math.max(width, height) * 0.01).round());
+    return NonWhiteBounds(
+      left: math.max(0, left - margin),
+      top: math.max(0, top - margin),
+      right: math.min(width, right + margin),
+      bottom: math.min(height, bottom + margin),
+    );
+  }
+
+  /// [contentWidth] x [contentHeight] の内容を、枠のアスペクト比
+  /// ([frameAspect] = 幅/高さ)のキャンバス中央に、欠けずに最大サイズで
+  /// 配置するレイアウトを計算する(contain)。
+  ///
+  /// 内容の解像度はそのまま保ち、不足する辺だけキャンバスを広げて
+  /// 白パディング分とする(拡大・縮小による画質劣化を避ける)。
+  static ContainFitLayout computeContainLayout({
+    required int contentWidth,
+    required int contentHeight,
+    required double frameAspect,
+  }) {
+    final safeWidth = math.max(1, contentWidth);
+    final safeHeight = math.max(1, contentHeight);
+    final safeAspect = frameAspect > 0 ? frameAspect : safeWidth / safeHeight;
+    final contentAspect = safeWidth / safeHeight;
+
+    if (contentAspect > safeAspect) {
+      // 内容の方が横長 → 上下にパディング
+      final canvasHeight =
+          math.max(safeHeight, (safeWidth / safeAspect).round());
+      return ContainFitLayout(
+        canvasWidth: safeWidth,
+        canvasHeight: canvasHeight,
+        destLeft: 0,
+        destTop: (canvasHeight - safeHeight) / 2,
+        destWidth: safeWidth.toDouble(),
+        destHeight: safeHeight.toDouble(),
+      );
+    } else {
+      // 内容の方が縦長(または同等) → 左右にパディング
+      final canvasWidth =
+          math.max(safeWidth, (safeHeight * safeAspect).round());
+      return ContainFitLayout(
+        canvasWidth: canvasWidth,
+        canvasHeight: safeHeight,
+        destLeft: (canvasWidth - safeWidth) / 2,
+        destTop: 0,
+        destWidth: safeWidth.toDouble(),
+        destHeight: safeHeight.toDouble(),
+      );
+    }
+  }
 }
 
 /// 指定セルのフォントサイズだけを変更するためのヘルパー。
