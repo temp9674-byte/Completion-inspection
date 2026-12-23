@@ -210,7 +210,7 @@ void main() {
     ]) {
       final sheetXml = xmlOf(sheetName);
       for (final range in ['G46:H46', 'G47:H47', 'L47:O47', 'M50:O51']) {
-        expect(sheetXml, contains('<mergeCell ref="$range"/>'),
+        expect(RegExp('<mergeCell[^>]*ref="$range"').hasMatch(sheetXml), true,
             reason: '$sheetName に結合 $range がありません');
       }
       for (final cellRef in ['G46', 'G47', 'L47', 'M50']) {
