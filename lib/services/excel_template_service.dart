@@ -712,7 +712,7 @@ class ExcelTemplateService {
     var mergeCellsEl =
         root.findElements('mergeCells', namespace: _ns).firstOrNull;
     if (mergeCellsEl == null) {
-      mergeCellsEl = XmlElement(XmlName('mergeCells', _ns));
+      mergeCellsEl = XmlElement(XmlName('mergeCells'));
       final sheetData =
           root.findElements('sheetData', namespace: _ns).firstOrNull;
       if (sheetData != null) {
@@ -727,7 +727,7 @@ class ExcelTemplateService {
         .toSet();
     for (final range in ranges) {
       if (existing.contains(range)) continue;
-      final el = XmlElement(XmlName('mergeCell', _ns));
+      final el = XmlElement(XmlName('mergeCell'));
       el.setAttribute('ref', range);
       mergeCellsEl.children.add(el);
     }
@@ -1229,7 +1229,7 @@ class _FontSizeStyleSizer {
       var alignment =
           newXf.findElements('alignment', namespace: _ns).firstOrNull;
       if (alignment == null) {
-        alignment = XmlElement(XmlName('alignment', _ns));
+        alignment = XmlElement(XmlName('alignment'));
         newXf.children.add(alignment);
       }
       alignment.setAttribute('horizontal', 'center');
