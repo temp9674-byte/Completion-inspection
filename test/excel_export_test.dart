@@ -160,66 +160,87 @@ void main() {
     expect(ext2Xml.contains('2枚目シートの最終項目'), true);
   });
 
-  test('表紙フッターのメーター№・検査担当者欄が結合・中央寄せ・16ptになる', () async {
+  Future<Archive> buildFooterArchive() async {
     final cover = CoverInfo(
       constructionName: 'フッターテスト現場',
       waterMeterNo: '82837',
       electricMeterNo: 'M26G406186',
       inspector: 'テスト花子',
     );
-    // 追加シート側でも同じ書式になることを確認するため60件にする
     final items = List.generate(60, (i) => InspectionItem(no: i + 1));
-
     final bytes = await ExcelTemplateService.buildXlsx(cover: cover, items: items);
-    final archive = ZipDecoder().decodeBytes(bytes);
-    XmlDocument xmlOf(String name) => XmlDocument.parse(utf8.decode(
-          archive.files.firstWhere((f) => f.name == name).content as List<int>,
-        ));
+    return ZipDecoder().decodeBytes(bytes);
+  }
 
-    const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-    final styles = xmlOf('xl/styles.xml');
-    final fonts = styles.rootElement
-        .findElements('fonts', namespace: ns)
-        .first
-        .findElements('font', namespace: ns)
-        .toList();
-    final xfs = styles.rootElement
-        .findElements('cellXfs', namespace: ns)
-        .first
-        .findElements('xf', namespace: ns)
-        .toList();
+  XmlDocument footerXmlOf(Archive archive, String name) =>
+      XmlDocument.parse(utf8.decode(
+        archive.files.firstWhere((f) => f.name == name).content as List<int>,
+      ));
 
-    void expectFooterCell(XmlDocument sheet, String cellRef) {
-      final cell = sheet.rootElement
-          .findAllElements('c', namespace: ns)
-          .firstWhere((c) => c.getAttribute('r') == cellRef);
-      final xf = xfs[int.parse(cell.getAttribute('s')!)];
-      final font = fonts[int.parse(xf.getAttribute('fontId')!)];
-      final sz = font.findElements('sz', namespace: ns).first;
-      expect(sz.getAttribute('val'), '16', reason: '$cellRef のフォントサイズ');
-      final alignment = xf.findElements('alignment', namespace: ns).first;
-      expect(alignment.getAttribute('horizontal'), 'center',
-          reason: '$cellRef の水平配置');
-      expect(alignment.getAttribute('vertical'), 'center',
-          reason: '$cellRef の垂直配置');
-    }
+  const footerNs = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
-    for (final sheetName in [
-      'xl/worksheets/sheet1.xml',
-      'xl/worksheets/sheet_ext1.xml',
-    ]) {
-      final sheet = xmlOf(sheetName);
-      final merges = sheet.rootElement
-          .findAllElements('mergeCell', namespace: ns)
+  Set<String?> footerMerges(Archive archive, String sheetName) =>
+      footerXmlOf(archive, sheetName)
+          .rootElement
+          .findAllElements('mergeCell', namespace: footerNs)
           .map((m) => m.getAttribute('ref'))
           .toSet();
-      for (final range in ['G46:H46', 'G47:H47', 'L47:O47', 'M50:O51']) {
-        expect(merges, contains(range), reason: '$sheetName に結合 $range');
-      }
-      for (final cellRef in ['G46', 'G47', 'L47', 'M50']) {
-        expectFooterCell(sheet, cellRef);
-      }
+
+  void expectFooterStyle(Archive archive, String cellRef) {
+    final styles = footerXmlOf(archive, 'xl/styles.xml');
+    final fonts = styles.rootElement
+        .findElements('fonts', namespace: footerNs)
+        .first
+        .findElements('font', namespace: footerNs)
+        .toList();
+    final xfs = styles.rootElement
+        .findElements('cellXfs', namespace: footerNs)
+        .first
+        .findElements('xf', namespace: footerNs)
+        .toList();
+    final sheet = footerXmlOf(archive, 'xl/worksheets/sheet1.xml');
+    final cell = sheet.rootElement
+        .findAllElements('c', namespace: footerNs)
+        .firstWhere((c) => c.getAttribute('r') == cellRef);
+    final xf = xfs[int.parse(cell.getAttribute('s')!)];
+    final font = fonts[int.parse(xf.getAttribute('fontId')!)];
+    expect(font.findElements('sz', namespace: footerNs).first.getAttribute('val'),
+        '16', reason: '$cellRef font size');
+    final alignment = xf.findElements('alignment', namespace: footerNs).first;
+    expect(alignment.getAttribute('horizontal'), 'center',
+        reason: '$cellRef horizontal');
+    expect(alignment.getAttribute('vertical'), 'center',
+        reason: '$cellRef vertical');
+  }
+
+  test('フッター結合セルが1枚目にある', () async {
+    final merges = footerMerges(await buildFooterArchive(), 'xl/worksheets/sheet1.xml');
+    for (final range in ['G46:H46', 'G47:H47', 'L47:O47', 'M50:O51']) {
+      expect(merges, contains(range), reason: range);
     }
+  });
+
+  test('フッター結合セルが追加シートにある', () async {
+    final merges = footerMerges(await buildFooterArchive(), 'xl/worksheets/sheet_ext1.xml');
+    for (final range in ['G46:H46', 'G47:H47', 'L47:O47', 'M50:O51']) {
+      expect(merges, contains(range), reason: range);
+    }
+  });
+
+  test('電気メーター欄が中央寄せ16pt', () async {
+    expectFooterStyle(await buildFooterArchive(), 'G46');
+  });
+
+  test('水道メーター欄が中央寄せ16pt', () async {
+    expectFooterStyle(await buildFooterArchive(), 'G47');
+  });
+
+  test('検査担当者欄が中央寄せ16pt', () async {
+    expectFooterStyle(await buildFooterArchive(), 'L47');
+  });
+
+  test('検査担当欄が中央寄せ16pt', () async {
+    expectFooterStyle(await buildFooterArchive(), 'M50');
   });
 
 }
