@@ -1226,8 +1226,10 @@ class _FontSizeStyleSizer {
     newXf.setAttribute('applyFont', '1');
     if (centered) {
       newXf.setAttribute('applyAlignment', '1');
-      var alignment =
-          newXf.findElements('alignment', namespace: _ns).firstOrNull;
+      // copy()した要素の子は名前空間が外れるため、ローカル名で探す
+      var alignment = newXf.childElements
+          .where((e) => e.name.local == 'alignment')
+          .firstOrNull;
       if (alignment == null) {
         alignment = XmlElement(XmlName('alignment'));
         newXf.children.add(alignment);
@@ -1265,7 +1267,9 @@ class _FontSizeStyleSizer {
     final sizeStr = fontSize == fontSize.roundToDouble()
         ? '${fontSize.toInt()}'
         : '$fontSize';
-    final existingSz = newFont.findElements('sz', namespace: _ns).firstOrNull;
+    // copy()した要素の子は名前空間が外れるため、ローカル名で探す
+    final existingSz =
+        newFont.childElements.where((e) => e.name.local == 'sz').firstOrNull;
     if (existingSz != null) {
       existingSz.setAttribute('val', sizeStr);
     } else {
