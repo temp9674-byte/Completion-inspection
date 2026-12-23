@@ -158,4 +158,64 @@ void main() {
     );
     expect(ext2Xml.contains('2枚目シートの最終項目'), true);
   });
+
+  test('表紙フッターのメーター№・検査担当者欄が結合・中央寄せ・16ptになる', () async {
+    final cover = CoverInfo(
+      constructionName: 'フッターテスト現場',
+      waterMeterNo: '82837',
+      electricMeterNo: 'M26G406186',
+      inspector: 'テスト花子',
+    );
+    // 追加シート側でも同じ書式になることを確認するため60件にする
+    final items = List.generate(60, (i) => InspectionItem(no: i + 1));
+
+    final bytes = await ExcelTemplateService.buildXlsx(cover: cover, items: items);
+    final archive = ZipDecoder().decodeBytes(bytes);
+    String xmlOf(String name) => utf8.decode(
+          archive.files.firstWhere((f) => f.name == name).content as List<int>,
+        );
+    final stylesXml = xmlOf('xl/styles.xml');
+
+    // styles.xml から xf -> (フォントサイズ, 配置) を引けるようにする
+    final fontSizes = RegExp(r'<font>(.*?)</font>', dotAll: true)
+        .allMatches(stylesXml)
+        .map((m) =>
+            RegExp(r'<sz val="([\d.]+)"/>').firstMatch(m.group(1)!)?.group(1))
+        .toList();
+    final cellXfsXml =
+        RegExp(r'<cellXfs[^>]*>(.*?)</cellXfs>', dotAll: true)
+            .firstMatch(stylesXml)!
+            .group(1)!;
+    final xfs = RegExp(r'<xf [^>]*?(?:/>|>(.*?)</xf>)', dotAll: true)
+        .allMatches(cellXfsXml)
+        .toList();
+
+    void expectFooterCell(String sheetXml, String cellRef) {
+      final cellMatch =
+          RegExp('<c r="$cellRef" s="(\\d+)"').firstMatch(sheetXml);
+      expect(cellMatch, isNotNull, reason: '$cellRef が見つかりません');
+      final xf = xfs[int.parse(cellMatch!.group(1)!)];
+      final fontId =
+          int.parse(RegExp(r'fontId="(\d+)"').firstMatch(xf.group(0)!)!.group(1)!);
+      expect(fontSizes[fontId], '16', reason: '$cellRef のフォントサイズ');
+      expect(xf.group(0), contains('horizontal="center"'),
+          reason: '$cellRef の水平配置');
+      expect(xf.group(0), contains('vertical="center"'),
+          reason: '$cellRef の垂直配置');
+    }
+
+    for (final sheetName in [
+      'xl/worksheets/sheet1.xml',
+      'xl/worksheets/sheet_ext1.xml',
+    ]) {
+      final sheetXml = xmlOf(sheetName);
+      for (final range in ['G46:H46', 'G47:H47', 'L47:O47', 'M50:O51']) {
+        expect(sheetXml, contains('<mergeCell ref="$range"/>'),
+            reason: '$sheetName に結合 $range がありません');
+      }
+      for (final cellRef in ['G46', 'G47', 'L47', 'M50']) {
+        expectFooterCell(sheetXml, cellRef);
+      }
+    }
+  });
 }

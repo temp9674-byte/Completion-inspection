@@ -91,8 +91,19 @@ class ExcelTemplateService {
   /// 「各所」(C列)セルの文字サイズ
   static const double _placeFontSize = 11;
 
-  /// 「是正指示事項」(E列)・電気メーター№・水道メーター№セルの文字サイズ
+  /// 「是正指示事項」(E列)セルの文字サイズ
   static const double _largeFontSize = 18;
+
+  /// 表紙フッターの電気メーター№・水道メーター№・検査担当者欄の文字サイズ
+  static const double _footerFontSize = 16;
+
+  /// 表紙フッターでセル結合して中央寄せ・16ptにする入力欄
+  static const List<String> _footerMergedRanges = [
+    'G46:H46', // 電気メーター№
+    'G47:H47', // 水道メーター№
+    'L47:O47', // 検査担当者・立会担当者
+    'M50:O51', // 検査担当(テンプレートで結合済み)
+  ];
 
   /// 1枚目シートの点検項目データ行の最終行番号(ヘッダー行1 + 項目50件 = 51行目まで)
   static const int _lastItemRow = itemsPerSheet + 1;
@@ -646,18 +657,83 @@ class ExcelTemplateService {
     setCellText('G47', cover.waterMeterNo);
   }
 
-  /// 「各所」(C列)・「是正指示事項」(E列)・電気メーター№(G46)・
-  /// 水道メーター№(G47・結合先のH47も含む)の文字サイズを変更する。
-  /// 罫線・背景色・配置(左右寄せ等)は元のスタイルのまま、フォントサイズだけを
+  /// 「各所」(C列)・「是正指示事項」(E列)の文字サイズを変更し、
+  /// 表紙フッターの電気メーター№・水道メーター№・検査担当者欄を
+  /// セル結合して中央寄せ(水平・垂直)・16ptにする。
+  /// 罫線・背景色は元のスタイルのまま、フォントサイズと配置だけを
   /// [_FontSizeStyleSizer] が用意した専用スタイルに差し替える。
   static void _applyFontSizes(XmlDocument document, _FontSizeStyleSizer sizer) {
     for (var row = 2; row <= _lastItemRow; row++) {
       sizer.applyFontSize(document, 'C$row', _placeFontSize);
       sizer.applyFontSize(document, 'E$row', _largeFontSize);
     }
-    sizer.applyFontSize(document, 'G46', _largeFontSize);
-    sizer.applyFontSize(document, 'G47', _largeFontSize);
-    sizer.applyFontSize(document, 'H47', _largeFontSize);
+    _ensureMergeCells(document, _footerMergedRanges);
+    for (final range in _footerMergedRanges) {
+      for (final cellRef in _cellsInRange(range)) {
+        sizer.applyFontSize(document, cellRef, _footerFontSize, centered: true);
+      }
+    }
+  }
+
+  /// "G46:H46" のような範囲に含まれるセル参照を列挙する。
+  static List<String> _cellsInRange(String range) {
+    final parts = range.split(':');
+    final start = RegExp(r'^([A-Z]+)(\d+)$').firstMatch(parts[0])!;
+    final end = RegExp(r'^([A-Z]+)(\d+)$').firstMatch(parts[1])!;
+    int colIndex(String col) =>
+        col.codeUnits.fold(0, (acc, c) => acc * 26 + (c - 64));
+    String colName(int index) {
+      var name = '';
+      var i = index;
+      while (i > 0) {
+        final rem = (i - 1) % 26;
+        name = String.fromCharCode(65 + rem) + name;
+        i = (i - 1) ~/ 26;
+      }
+      return name;
+    }
+
+    final cells = <String>[];
+    for (var r = int.parse(start.group(2)!);
+        r <= int.parse(end.group(2)!);
+        r++) {
+      for (var c = colIndex(start.group(1)!);
+          c <= colIndex(end.group(1)!);
+          c++) {
+        cells.add('${colName(c)}$r');
+      }
+    }
+    return cells;
+  }
+
+  /// [ranges] の結合セルが無ければ mergeCells に追加する(既存はそのまま)。
+  static void _ensureMergeCells(XmlDocument document, List<String> ranges) {
+    final root = document.rootElement;
+    var mergeCellsEl =
+        root.findElements('mergeCells', namespace: _ns).firstOrNull;
+    if (mergeCellsEl == null) {
+      mergeCellsEl = XmlElement(XmlName('mergeCells'));
+      final sheetData =
+          root.findElements('sheetData', namespace: _ns).firstOrNull;
+      if (sheetData != null) {
+        root.children.insert(root.children.indexOf(sheetData) + 1, mergeCellsEl);
+      } else {
+        root.children.add(mergeCellsEl);
+      }
+    }
+    final existing = mergeCellsEl
+        .findElements('mergeCell', namespace: _ns)
+        .map((m) => m.getAttribute('ref'))
+        .toSet();
+    for (final range in ranges) {
+      if (existing.contains(range)) continue;
+      final el = XmlElement(XmlName('mergeCell'));
+      el.setAttribute('ref', range);
+      mergeCellsEl.children.add(el);
+    }
+    final count =
+        mergeCellsEl.findElements('mergeCell', namespace: _ns).length;
+    mergeCellsEl.setAttribute('count', '$count');
   }
 
   /// 指定セル(例: "C2")の XmlElement を探す。見つからなければ null。
@@ -1105,21 +1181,31 @@ class _FontSizeStyleSizer {
 
   /// [document] 内の [cellRef] セルのフォントサイズを [fontSize] に変更する。
   /// セルが見つからない、またはs属性(スタイルインデックス)を持たない場合は何もしない。
-  void applyFontSize(XmlDocument document, String cellRef, double fontSize) {
+  void applyFontSize(
+    XmlDocument document,
+    String cellRef,
+    double fontSize, {
+    bool centered = false,
+  }) {
     final cellEl = ExcelTemplateService._findCell(document, cellRef);
     if (cellEl == null) return;
 
     final sAttr = cellEl.getAttribute('s');
     final currentXfIndex = int.tryParse(sAttr ?? '0') ?? 0;
 
-    final newXfIndex = _resolveSizedXfIndex(currentXfIndex, fontSize);
+    final newXfIndex =
+        _resolveSizedXfIndex(currentXfIndex, fontSize, centered: centered);
     cellEl.setAttribute('s', '$newXfIndex');
   }
 
   /// 「元のxfインデックス + 目的のフォントサイズ」の組み合わせに対応する
   /// 新しいxfインデックスを返す(未作成ならこの場で作成してキャッシュする)。
-  int _resolveSizedXfIndex(int originalXfIndex, double fontSize) {
-    final cacheKey = '${originalXfIndex}_$fontSize';
+  int _resolveSizedXfIndex(
+    int originalXfIndex,
+    double fontSize, {
+    bool centered = false,
+  }) {
+    final cacheKey = '${originalXfIndex}_${fontSize}_$centered';
     final cached = _xfCache[cacheKey];
     if (cached != null) return cached;
 
@@ -1134,10 +1220,22 @@ class _FontSizeStyleSizer {
 
     final newFontId = _resolveSizedFontId(originalFontId, fontSize);
 
-    // 元のxfを複製し、fontIdだけ新しいものに差し替える
+    // 元のxfを複製し、fontIdを新しいものに差し替える(罫線・背景は元のまま)
     final newXf = originalXf.copy();
     newXf.setAttribute('fontId', '$newFontId');
     newXf.setAttribute('applyFont', '1');
+    if (centered) {
+      newXf.setAttribute('applyAlignment', '1');
+      var alignment =
+          newXf.findElements('alignment', namespace: _ns).firstOrNull;
+      if (alignment == null) {
+        alignment = XmlElement(XmlName('alignment'));
+        newXf.children.add(alignment);
+      }
+      alignment.setAttribute('horizontal', 'center');
+      alignment.setAttribute('vertical', 'center');
+      alignment.setAttribute('wrapText', '1');
+    }
 
     _cellXfs.children.add(newXf);
     final newIndex = _cellXfsCount;
