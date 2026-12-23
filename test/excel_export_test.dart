@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:archive/archive.dart';
+import 'package:xml/xml.dart';
 import 'package:site_inspector/services/excel_template_service.dart';
 import 'package:site_inspector/models/cover_info.dart';
 import 'package:site_inspector/models/inspection_item.dart';
@@ -171,36 +172,35 @@ void main() {
 
     final bytes = await ExcelTemplateService.buildXlsx(cover: cover, items: items);
     final archive = ZipDecoder().decodeBytes(bytes);
-    String xmlOf(String name) => utf8.decode(
+    XmlDocument xmlOf(String name) => XmlDocument.parse(utf8.decode(
           archive.files.firstWhere((f) => f.name == name).content as List<int>,
-        );
-    final stylesXml = xmlOf('xl/styles.xml');
+        ));
 
-    // styles.xml から xf -> (フォントサイズ, 配置) を引けるようにする
-    final fontSizes = RegExp(r'<font>(.*?)</font>', dotAll: true)
-        .allMatches(stylesXml)
-        .map((m) =>
-            RegExp(r'<sz val="([\d.]+)"/>').firstMatch(m.group(1)!)?.group(1))
+    const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+    final styles = xmlOf('xl/styles.xml');
+    final fonts = styles.rootElement
+        .findElements('fonts', namespace: ns)
+        .first
+        .findElements('font', namespace: ns)
         .toList();
-    final cellXfsXml =
-        RegExp(r'<cellXfs[^>]*>(.*?)</cellXfs>', dotAll: true)
-            .firstMatch(stylesXml)!
-            .group(1)!;
-    final xfs = RegExp(r'<xf [^>]*?(?:/>|>(.*?)</xf>)', dotAll: true)
-        .allMatches(cellXfsXml)
+    final xfs = styles.rootElement
+        .findElements('cellXfs', namespace: ns)
+        .first
+        .findElements('xf', namespace: ns)
         .toList();
 
-    void expectFooterCell(String sheetXml, String cellRef) {
-      final cellMatch =
-          RegExp('<c r="$cellRef" s="(\\d+)"').firstMatch(sheetXml);
-      expect(cellMatch, isNotNull, reason: '$cellRef が見つかりません');
-      final xf = xfs[int.parse(cellMatch!.group(1)!)];
-      final fontId =
-          int.parse(RegExp(r'fontId="(\d+)"').firstMatch(xf.group(0)!)!.group(1)!);
-      expect(fontSizes[fontId], '16', reason: '$cellRef のフォントサイズ');
-      expect(xf.group(0), contains('horizontal="center"'),
+    void expectFooterCell(XmlDocument sheet, String cellRef) {
+      final cell = sheet.rootElement
+          .findAllElements('c', namespace: ns)
+          .firstWhere((c) => c.getAttribute('r') == cellRef);
+      final xf = xfs[int.parse(cell.getAttribute('s')!)];
+      final font = fonts[int.parse(xf.getAttribute('fontId')!)];
+      final sz = font.findElements('sz', namespace: ns).first;
+      expect(sz.getAttribute('val'), '16', reason: '$cellRef のフォントサイズ');
+      final alignment = xf.findElements('alignment', namespace: ns).first;
+      expect(alignment.getAttribute('horizontal'), 'center',
           reason: '$cellRef の水平配置');
-      expect(xf.group(0), contains('vertical="center"'),
+      expect(alignment.getAttribute('vertical'), 'center',
           reason: '$cellRef の垂直配置');
     }
 
@@ -208,14 +208,18 @@ void main() {
       'xl/worksheets/sheet1.xml',
       'xl/worksheets/sheet_ext1.xml',
     ]) {
-      final sheetXml = xmlOf(sheetName);
+      final sheet = xmlOf(sheetName);
+      final merges = sheet.rootElement
+          .findAllElements('mergeCell', namespace: ns)
+          .map((m) => m.getAttribute('ref'))
+          .toSet();
       for (final range in ['G46:H46', 'G47:H47', 'L47:O47', 'M50:O51']) {
-        expect(RegExp('<mergeCell[^>]*ref="$range"').hasMatch(sheetXml), true,
-            reason: '$sheetName に結合 $range がありません');
+        expect(merges, contains(range), reason: '$sheetName に結合 $range');
       }
       for (final cellRef in ['G46', 'G47', 'L47', 'M50']) {
-        expectFooterCell(sheetXml, cellRef);
+        expectFooterCell(sheet, cellRef);
       }
     }
   });
+
 }
